@@ -250,3 +250,10 @@ private actor SlowPullFiles: CommandRunning {
     for piece in drawn { #expect(CTLineGetTypographicBounds(piece, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(piece) <= width) }
     #expect(CodeTheme.diffRowHeight(lines: 4) == 4 * CodeTheme.lineHeight())
 }
+
+@Test func summaryQuickActionAsksForAShortPlainOverview() {
+    let prompt = T3Prompts.summary
+    #expect(prompt.hasPrefix("Quick overview of this PR"))
+    #expect(prompt.contains("one short paragraph") && prompt.contains("3–5 bullets") && prompt.contains("Avoid jargon"))
+    #expect(!prompt.contains("\n"))
+}

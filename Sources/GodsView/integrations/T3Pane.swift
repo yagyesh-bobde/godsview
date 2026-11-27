@@ -188,7 +188,7 @@ struct T3Pane: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 suggestion("Review this pull request", icon: "text.magnifyingglass") { send(review: true) }
-                suggestion("Summarize what changed", icon: "list.bullet") { draft = "Summarize what this pull request changes and why."; send() }
+                suggestion("Summarize what changed", icon: "list.bullet") { draft = T3Prompts.summary; send() }
                 suggestion("What should I test?", icon: "checklist") { draft = "What should I test before approving this pull request?"; send() }
             }
         }
@@ -352,4 +352,14 @@ struct T3Column: View {
             .clipped().allowsHitTesting(visible).accessibilityHidden(!visible)
             .transaction { $0.animation = nil }
     }
+}
+
+/// Questions behind the quick actions in an empty T3 conversation.
+enum T3Prompts {
+    /// A short overview a reviewer can read in a few seconds, not a full walkthrough.
+    static let summary = """
+        Quick overview of this PR, in plain words. Write one short paragraph (2–3 sentences) on \
+        what it does and why. Then 3–5 bullets for the main changes, one short line each. \
+        Avoid jargon and implementation detail; name a file only when it helps.
+        """
 }
