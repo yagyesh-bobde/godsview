@@ -63,7 +63,6 @@ private struct ActionButtonBody: View {
                 }
             }
             .contentShape(shape)
-            .opacity(enabled ? 1 : 0.42)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .onHover { hovered = $0 && enabled }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
@@ -72,7 +71,8 @@ private struct ActionButtonBody: View {
     private var lift: Double { configuration.isPressed ? 1.6 : (hovered ? 1.3 : 1) }
 
     private var showsTopHighlight: Bool {
-        switch kind {
+        guard enabled else { return false }
+        return switch kind {
         case .primary, .secondary: true
         default: false
         }
@@ -83,8 +83,11 @@ private struct ActionButtonBody: View {
         return hovered ? 0.12 : 0.08
     }
 
+    // Disabled buttons of every kind share one quiet grey look. Fading a solid color
+    // (such as the green Merge button) made a muddy button that still looked clickable.
     private var foreground: Color {
-        switch kind {
+        guard enabled else { return Ink.faint.opacity(0.8) }
+        return switch kind {
         case .primary: Color(white: 0.04)
         case .tinted(let tint): tint
         case .accent: Ink.text
@@ -96,7 +99,8 @@ private struct ActionButtonBody: View {
     }
 
     private var fill: Color {
-        switch kind {
+        guard enabled else { return Color.white.opacity(0.03) }
+        return switch kind {
         case .primary(let tint): tint.opacity(configuration.isPressed ? 0.84 : (hovered ? 1 : 0.93))
         case .tinted(let tint): tint.opacity(0.13 * lift)
         case .accent(let tint): tint.opacity(0.14 * lift)
@@ -108,14 +112,15 @@ private struct ActionButtonBody: View {
     }
 
     private var stroke: Color {
-        switch kind {
+        guard enabled else { return Color.white.opacity(0.08) }
+        return switch kind {
         case .primary(let tint): tint.opacity(0.55)
         case .tinted(let tint): tint.opacity(hovered ? 0.5 : 0.32)
         case .accent(let tint): tint.opacity(hovered ? 0.75 : 0.55)
         case .quietDestructive(let tint): hovered || configuration.isPressed ? tint.opacity(0.42) : Color.white.opacity(0.14)
         case .outline(let tint): hovered ? tint.opacity(0.45) : Color.white.opacity(0.1)
         case .secondary: Color.white.opacity(hovered ? 0.18 : 0.12)
-        case .ghost: .clear
+        case .ghost: Color.clear
         }
     }
 }

@@ -24,7 +24,8 @@ struct ReviewDecisionButtons: View {
     }
 
     var body: some View {
-        let ready = item.pr.reviewDecision == nil || item.pr.reviewDecision == "APPROVED"
+        // A draft can't be merged, so its Merge button never takes the solid green style.
+        let ready = !item.pr.isDraft && (item.pr.reviewDecision == nil || item.pr.reviewDecision == "APPROVED")
         let hasBadge = decisionDisplay != nil && decisionInfo != nil
         HStack(spacing: 6) {
             // Closing is the rarer, destructive action: quiet neutral outline at rest,
@@ -57,7 +58,11 @@ struct ReviewDecisionButtons: View {
                 // with a green icon while review is pending so it still outranks Close PR.
                 Button { review.sheet = .merge } label: {
                     if ready { Label("Merge…", systemImage: "arrow.triangle.merge") }
-                    else { Label { Text("Merge…") } icon: { Image(systemName: "arrow.triangle.merge").foregroundStyle(Ink.green) } }
+                    else {
+                        Label { Text("Merge…") } icon: {
+                            Image(systemName: "arrow.triangle.merge").foregroundStyle(item.pr.isDraft ? Ink.faint : Ink.green)
+                        }
+                    }
                 }
                 .buttonStyle(ActionButtonStyle(kind: ready ? .primary(Ink.green) : .secondary, height: ControlSize.large))
                 .disabled(item.pr.isDraft || !item.pr.isOpen)

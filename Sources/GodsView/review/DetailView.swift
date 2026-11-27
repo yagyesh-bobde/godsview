@@ -199,13 +199,107 @@ struct DetailView: View {
             }
             LinkedIssuesView(pr: pr)
             WorkspaceRule()
-            VStack(alignment: .leading, spacing: 12) {
+            PullRequestDescription(item: item, store: store)
+        }
+    }
+}
+
+/// The PR description, rendered like GitHub, with an editor that saves back to GitHub.
+private struct PullRequestDescription: View {
+    let item: InboxItem
+    let store: Workspace
+    /// The text just saved here, shown until GitHub's copy is refreshed.
+    @State private var saved: String?
+    @State private var draft: String?
+    @State private var previewing = false
+    @State private var saving = false
+    @State private var error: String?
+
+    private var pr: PullRequest { item.pr }
+    private var current: String { saved ?? pr.body ?? pr.bodyText }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
                 Text("Description").font(.system(size: 17, weight: .semibold)).tracking(-0.2)
-                if (pr.body ?? pr.bodyText).isEmpty {
-                    Text("No description provided.").font(.callout).foregroundStyle(Ink.dim)
-                } else {
-                    MarkdownBody(source: pr.body ?? pr.bodyText, url: pr.url)
+                Spacer(minLength: 8)
+                if draft == nil {
+                    Button { draft = current; previewing = false; error = nil } label: { Label("Edit", systemImage: "pencil") }
+                        .buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
+                        .help("Edit the description on GitHub as \(item.account)")
+                        .accessibilityLabel("Edit description")
                 }
+            }
+            if let draft {
+                editor(draft)
+            } else if current.isEmpty {
+                Text("No description provided.").font(.callout).foregroundStyle(Ink.dim)
+            } else {
+                MarkdownBody(source: current, url: pr.url)
+            }
+        }
+        .onChange(of: pr.updatedAt) { saved = nil }
+    }
+
+    @ViewBuilder private func editor(_ text: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        Picker("", selection: $previewing) {
+            Text("Write").tag(false)
+            Text("Preview").tag(true)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        Group {
+            if previewing {
+                ScrollView {
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Nothing to preview.").font(.callout).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        MarkdownBody(source: text, url: pr.url).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }.padding(12)
+            } else {
+                TextEditor(text: Binding(get: { draft ?? "" }, set: { draft = $0 }))
+                    .font(.system(size: 13, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .disabled(saving)
+                    .accessibilityLabel("Description in Markdown")
+            }
+        }
+        .frame(minHeight: 260, maxHeight: 520)
+        .background(Ink.surface, in: shape)
+        .overlay { shape.strokeBorder(Color.white.opacity(0.1)) }
+        HStack(spacing: 8) {
+            Text("Markdown and GitHub’s HTML are supported. Saving updates the PR on GitHub as \(item.account).")
+                .font(.system(size: 11.5)).foregroundStyle(Ink.faint).lineLimit(2)
+            Spacer(minLength: 8)
+            if saving { ProgressView().controlSize(.small) }
+            Button("Cancel") { draft = nil; error = nil }
+                .buttonStyle(ActionButtonStyle(kind: .ghost, height: ControlSize.small))
+                .keyboardShortcut(.cancelAction).disabled(saving)
+            Button("Save") { save(text) }
+                .buttonStyle(ActionButtonStyle(kind: .primary(Ink.green), height: ControlSize.small))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(saving || text == current)
+        }
+        if let error {
+            Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
+        }
+    }
+
+    private func save(_ text: String) {
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await store.client.updateDescription(text, on: item)
+                saved = text
+                draft = nil
+                // Pick up GitHub's copy (and its new updated time) in the background.
+                Task { await store.refresh() }
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }

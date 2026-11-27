@@ -81,6 +81,15 @@ public struct GitHubClient: Sendable {
                               token: credential, input: payload)
     }
 
+    /// Replaces the pull request's description, as the PR's account.
+    public func updateDescription(_ body: String, on item: InboxItem) async throws {
+        let credential = try await token(for: item.account)
+        let endpoint = "repos/\(item.pr.repository.nameWithOwner)/pulls/\(item.pr.number)"
+        let payload = try JSONEncoder().encode(["body": body])
+        _ = try await cli.run(["api", "--hostname", "github.com", "--method", "PATCH", endpoint, "--input", "-", "--silent"],
+                              token: credential, input: payload)
+    }
+
     public func reviewComment(_ body: String, path: String, commit: String, range: ReviewLineRange?,
                               on item: InboxItem) async throws {
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !commit.isEmpty, !path.isEmpty else {

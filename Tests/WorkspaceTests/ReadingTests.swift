@@ -95,3 +95,49 @@ private final class LinearProtocol: URLProtocol, @unchecked Sendable {
     #expect(issue.status == "Done" && issue.title == "Example")
     await mcp.close()
 }
+
+@Test func markdownTablesKeepCellsAndLineBreaks() throws {
+    let blocks = MarkdownBlock.parse(MarkdownHTML.inline("""
+    | Adjacent tap | Before | Pilot |
+    | --- | ---: | :---: |
+    | **For you → New** | 477 ms<br>████ | 68 ms<br/>█ |
+    | New → For you | 482 ms | 58 ms |
+    """), relativeTo: nil)
+    let table = try #require(blocks.first?.table)
+    #expect(blocks.count == 1)
+    #expect(table.headerRows == 1 && table.rows.count == 3)
+    #expect(table.alignments == [.leading, .trailing, .center])
+    #expect(String(table.rows[0][0].characters) == "Adjacent tap")
+    #expect(String(table.rows[1][0].characters) == "For you → New")
+    #expect(String(table.rows[1][1].characters) == "477 ms\n████")
+    #expect(String(table.rows[2][2].characters) == "58 ms")
+}
+
+@Test func detailsBecomeCollapsibleSectionsAndCodeStaysAsWritten() {
+    let source = """
+    Intro with Array<String> and <b>bold</b>.
+
+    <details>
+    <summary>Method and verification status</summary>
+
+    Same POCO, Android 15.<br>Five runs.
+
+    <details open><summary>Inner</summary>Nested</details>
+    </details>
+
+    ```html
+    <br> stays <details>
+    ```
+    """
+    let segments = MarkdownHTML.segments(source)
+    #expect(segments.count == 3)
+    guard case .markdown(let intro) = segments[0], case .details(let summary, let open, let body) = segments[1],
+          case .markdown(let code) = segments[2] else { Issue.record("unexpected segments \(segments)"); return }
+    #expect(intro.contains("Array<String>") && intro.contains("**bold**"))
+    #expect(summary == "Method and verification status" && !open)
+    #expect(body.count == 2)
+    if case .markdown(let text) = body[0] { #expect(text.contains("Android 15.\u{2028}Five runs.")) }
+    if case .details(let inner, let innerOpen, _) = body[1] { #expect(inner == "Inner" && innerOpen) }
+    #expect(code.contains("<br> stays <details>"))
+    #expect(MarkdownHTML.inline(#"<img src="https://x.test/a.png" alt="Feed">"#) == "[Image: Feed](https://x.test/a.png)")
+}

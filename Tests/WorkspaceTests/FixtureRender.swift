@@ -58,6 +58,10 @@ import Testing
             store.review.headerCollapsed = true
         }),
         ("summary-wide", CGSize(width: 1440, height: 900), { store in store.review.tab = .summary }),
+        ("summary-draft-wide", CGSize(width: 1440, height: 900), { store in
+            store.selection = store.items.first { $0.pr.number == 470 }?.id
+            store.review.tab = .summary
+        }),
         ("approved-summary-compact", CGSize(width: 960, height: 640), { store in
             store.selection = store.items.first { $0.pr.number == 477 }?.id
             store.review.tab = .summary
@@ -246,6 +250,17 @@ struct FixtureCLI: CommandRunning {
 
     ## Testing
     Ran the feed on a small phone and a tablet with 1 × 4, 2 × 3 and 3 × 3 configs.
+
+    | Grid config | Before | After | Change |
+    | --- | ---: | ---: | :---: |
+    | **1 × 4** · small phone | 212 ms<br>██████████ | 96 ms<br>████ | 2.2× |
+    | **3 × 3** · tablet | 188 ms<br>█████████ | 101 ms<br>█████ | 1.9× |
+
+    <details>
+    <summary>Method and verification status</summary>
+
+    Three runs per config on the same device.<br>Times are median first-paint.
+    </details>
     """
 
     static let inbox: Data = {
