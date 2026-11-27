@@ -9,7 +9,13 @@ final class ReviewSnapshot: Sendable {
     let tree: [FileTreeRow]
     let additions: Int
     let deletions: Int
-    let longestLine: Int
+    /// For each patch line, an upper bound on its code width in monospaced columns. Most
+    /// lines fit the pane, so row heights skip Core Text unless a line might wrap.
+    let columns: [[Int]]
+    /// Changed words in paired removed/added lines, keyed by line index (code-relative UTF-16).
+    let emphasis: [[Int: [NSRange]]]
+    /// The "N unmodified lines" label for each hunk row, keyed by line index.
+    let separators: [[Int: String]]
     /// Digits of the largest line number in any file, for one aligned gutter width.
     let lineDigits: Int
     let cost: Int
@@ -17,21 +23,20 @@ final class ReviewSnapshot: Sendable {
     init(_ files: [ChangedFile]) {
         self.files = files
         var lookup: [String: Int] = [:]
-        var width = 0, bytes = 0, largest = 0
+        var bytes = 0, largest = 0
         lines = files.enumerated().map { i, file in
             lookup[file.filename] = i
             let lines = file.patch.flatMap { $0.isEmpty ? nil : PatchLine.parse($0) } ?? []
             for line in lines {
                 largest = max(largest, line.old ?? 0, line.new ?? 0)
-                let length = line.text.utf8.count
-                // Tabs can advance up to eight monospace columns.
-                width = max(width, length + 7 * line.text.utf8.reduce(0) { $0 + ($1 == 9 ? 1 : 0) })
-                bytes += 96 + 2 * length
+                bytes += 104 + 2 * line.text.utf8.count
             }
             return lines
         }
+        columns = lines.map { $0.map(\.columnBound) }
+        emphasis = lines.map(WordDiff.emphasis)
+        separators = lines.map(PatchLine.separatorTitles)
         indices = lookup
-        longestLine = width
         lineDigits = CodeTheme.digits(for: largest)
         cost = bytes + files.count * 384
         tree = FileTreeRow.index(files)

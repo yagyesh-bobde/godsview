@@ -7,9 +7,6 @@ struct InboxView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            WorkspacePane(store: store, visible: store.sidebarVisible && !store.focusingFile, trailing: false) {
-                Sidebar(store: store, showAccounts: $showAccounts)
-            }
             if let item = store.selected {
                 DetailView(item: item, store: store) { controls.toggleFileFocus(store) }
                     .revealOnAppear().id(item.id).frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity).clipped()
@@ -24,9 +21,17 @@ struct InboxView: View {
                         } else {
                             Button("Search workspace") { store.palette = .global }
                         }
-                        if !store.sidebarVisible { Button("Show sidebar") { store.sidebarVisible = true } }
+                        if store.pullRequestSidebarEnabled && !store.sidebarVisible {
+                            Button("Show pull requests") { store.sidebarVisible = true }
+                        }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.detail)
+            }
+            // The pull request list sits on the right, and only when Settings turns it on.
+            if store.pullRequestSidebarEnabled {
+                WorkspacePane(store: store, visible: store.pullRequestSidebarShown, trailing: true) {
+                    Sidebar(store: store, showAccounts: $showAccounts)
+                }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { store.windowWidth = $0 }

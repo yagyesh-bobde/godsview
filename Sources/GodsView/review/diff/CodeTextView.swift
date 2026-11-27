@@ -44,22 +44,21 @@ extension PatchLine {
         switch kind {
         case .addition: CodeTheme.additionFill
         case .deletion: CodeTheme.deletionFill
-        case .hunk: CodeTheme.hunkFill
+        case .hunk: CodeTheme.separatorFill
         default: nil
         }
     }
     private static var font: NSFont { CodeTheme.font }
     private static let gutterColor = CodeTheme.gutterText
-    /// Changed rows have a colored fill, so their line numbers need more contrast (≥ 4.5:1).
-    private static let changedGutterColor = CodeTheme.changedGutterText
     private static let codeColor = CodeTheme.text
 
-    /// One right-aligned number column: the new line, or the old line for deletions.
+    /// One right-aligned number column: the new line, or the old line for deletions. Like T3
+    /// Code there is no +/− column: the number takes the change color and the edge bar is
+    /// solid for additions and dashed for deletions, so changes do not rely on color alone.
     private func gutter(_ width: Int) -> String {
         let number = kind == .deletion ? old : (new ?? old)
         let digits = number.map(String.init) ?? ""
-        let marker = kind == .addition ? "+" : (kind == .deletion ? "−" : " ")
-        return String(repeating: " ", count: max(0, width - digits.utf8.count)) + digits + " " + marker + " "
+        return String(repeating: " ", count: max(0, width - digits.utf8.count)) + digits + "   "
     }
 
     /// "@@ -8,14 +8,15 @@ context" reads as "Lines 8–22 (was 8–21)  ·  context". New and deleted
@@ -113,34 +112,38 @@ extension PatchLine {
     }
 
     func attributed(path: String, digits: Int = CodeTheme.numberColumns,
-                    fontSize: CGFloat = CodeTheme.defaultFontSize) -> NSAttributedString {
-        // One number column with a small +/− marker beside it (so changes do not rely on
-        // color alone), then the code. Copy and comments still use the raw patch line.
+                    fontSize: CGFloat = CodeTheme.defaultFontSize, separator: String? = nil) -> NSAttributedString {
+        let hunkTitle = separator ?? self.hunkTitle
+        // One number column, then the code. Copy and comments still use the raw patch line.
         let marked = kind == .addition || kind == .deletion || kind == .context
         let body = marked ? String(text.dropFirst()) : (kind == .hunk ? hunkTitle : text)
         let gutter = kind == .hunk ? String(repeating: " ", count: CodeTheme.gutterColumns(digits)) : self.gutter(digits)
         let result = NSMutableAttributedString(string: gutter + body, attributes: [
-            .font: CodeTheme.font(size: fontSize), .foregroundColor: kind == .hunk ? CodeTheme.hunkText : Self.codeColor
+            .font: CodeTheme.font(size: fontSize), .foregroundColor: kind == .hunk ? CodeTheme.separatorText : Self.codeColor
         ])
-        let gutterColor = kind == .addition || kind == .deletion ? Self.changedGutterColor : Self.gutterColor
+        let gutterColor = kind == .addition ? CodeTheme.additionNumber : (kind == .deletion ? CodeTheme.deletionNumber : Self.gutterColor)
         let gutterLength = (gutter as NSString).length
         result.addAttribute(.foregroundColor, value: gutterColor, range: NSRange(location: 0, length: gutterLength))
-        if edge != nil {
-            let at = gutterLength - 2
-            result.addAttribute(.foregroundColor, value: kind == .addition ? CodeTheme.additionMarker : CodeTheme.deletionMarker,
-                                range: NSRange(location: at, length: 1))
-        }
         if kind == .hunk {
-            // A restrained accent on the line range; the function context stays muted.
-            let rangeEnd = (hunkTitle as NSString).range(of: "  ·  ").location
-            let length = rangeEnd == NSNotFound ? (hunkTitle as NSString).length : rangeEnd
-            result.addAttribute(.foregroundColor, value: CodeTheme.hunkAccent,
-                                range: NSRange(location: gutterLength, length: length))
-            // Separator metadata uses smaller sans type, like T3 Code's 11px separators.
+            // Separator labels use small, quiet sans type, like T3 Code's 11px separators.
             let bodyRange = NSRange(location: gutterLength, length: (hunkTitle as NSString).length)
-            result.addAttribute(.font, value: NSFont.systemFont(ofSize: max(10.5, fontSize - 1.5), weight: .medium), range: bodyRange)
+            result.addAttribute(.font, value: NSFont.systemFont(ofSize: max(10.5, fontSize - 1), weight: .regular), range: bodyRange)
         } else { CodeColors.apply(to: result, path: path, startOffset: gutterLength) }
         return result
+    }
+
+    /// An upper bound on the code's width in monospaced columns (the gutter is not counted).
+    /// A tab may advance up to eight columns and any non-ASCII character up to two. Hunk
+    /// titles use a proportional font, so they are counted twice over.
+    var columnBound: Int {
+        let marked = kind == .addition || kind == .deletion || kind == .context
+        let body = kind == .hunk ? hunkTitle : (marked ? String(text.dropFirst()) : text)
+        var columns = 0
+        for unit in body.utf8 {
+            // UTF-8 continuation bytes (0x80–0xBF) belong to a character already counted.
+            columns += unit == 9 ? 8 : (unit < 0x80 ? 1 : (unit >= 0xC0 ? 2 : 0))
+        }
+        return kind == .hunk ? columns * 2 : columns
     }
 
     /// The edge bar color for changed rows.
@@ -159,13 +162,44 @@ private let lineEdge = NSAttributedString.Key("GodsViewLineEdge")
 private final class PatchTextView: NSTextView {
     var commentForRows: ((ClosedRange<Int>) -> FileCommentTarget?)?
     var compose: ((FileCommentTarget) -> Void)?
+    var findReferences: ((String) -> Void)?
     private var menuTarget: FileCommentTarget?
+    private var menuName: String?
+
+    /// The selected name, or else the name under the click. `selection` is the reader's
+    /// selection from before AppKit opened the menu (it may select the clicked word).
+    private func name(for event: NSEvent, selection: NSRange) -> String? {
+        let text = string as NSString
+        if selection.length > 0, NSMaxRange(selection) <= text.length {
+            let picked = text.substring(with: selection).trimmingCharacters(in: .whitespaces)
+            return ReferenceScanner.isIdentifier(picked) ? picked : nil
+        }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard index != NSNotFound, text.length > 0 else { return nil }
+        func word(_ i: Int) -> Bool {
+            let c = text.character(at: i)
+            return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36
+        }
+        var low = min(index, text.length), high = low
+        while low > 0 && word(low - 1) { low -= 1 }
+        while high < text.length && word(high) { high += 1 }
+        guard high > low else { return nil }
+        let picked = text.substring(with: NSRange(location: low, length: high - low))
+        return ReferenceScanner.isIdentifier(picked) ? picked : nil
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         // TextKit may select the word beneath a secondary click as it constructs
         // its menu. Keep the explicit range the reviewer selected before that click.
         let selection = selectedRanges
         let menu = super.menu(for: event) ?? NSMenu()
+        menuName = findReferences == nil ? nil
+            : name(for: event, selection: selection.first?.rangeValue ?? NSRange(location: 0, length: 0))
+        if let menuName {
+            menu.insertItem(.separator(), at: 0)
+            let find = menu.insertItem(withTitle: "Find References to “\(menuName)”", action: #selector(findMenuName), keyEquivalent: "", at: 0)
+            find.target = self
+        }
         guard selection.count == 1 else { return menu }
         let original = selection[0].rangeValue
         if original.length > 0 && selectedRange() != original { setSelectedRange(original) }
@@ -190,6 +224,10 @@ private final class PatchTextView: NSTextView {
 
     @objc private func commentSelection() {
         if let menuTarget { compose?(menuTarget) }
+    }
+
+    @objc private func findMenuName() {
+        if let menuName { findReferences?(menuName) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -260,6 +298,7 @@ struct CodeTextView: NSViewRepresentable {
     var fontSize: CGFloat = CodeTheme.defaultFontSize
     var commentForRows: ((ClosedRange<Int>) -> FileCommentTarget?)? = nil
     var compose: ((FileCommentTarget) -> Void)? = nil
+    var findReferences: ((String) -> Void)? = nil
     var findOnOpen: (() -> Void)? = nil
 
     final class Coordinator {
@@ -315,6 +354,7 @@ struct CodeTextView: NSViewRepresentable {
         guard let view = scroll.documentView as? PatchTextView else { return }
         view.commentForRows = commentForRows
         view.compose = compose
+        view.findReferences = findReferences
         let renderIdentity = "\(identity)@\(Int(fontSize))"
         guard context.coordinator.identity != renderIdentity else { return }
         context.coordinator.identity = renderIdentity

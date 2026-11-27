@@ -341,35 +341,15 @@ struct T3Column: View {
     let store: Workspace
     let review: ReviewSession
     let item: InboxItem
-    @State private var dragStart: CGFloat?
 
     var body: some View {
         let visible = review.t3PanelOpen && !store.focusingFile
         let width = store.t3Width
         T3Pane(item: item, review: review)
             .frame(width: width).frame(maxHeight: .infinity)
-            .overlay(alignment: .leading) { edge }
+            .overlay(alignment: .leading) { RightPanelEdge(store: store, label: "T3 panel width") }
             .frame(width: visible ? width : 0, alignment: .leading)
             .clipped().allowsHitTesting(visible).accessibilityHidden(!visible)
             .transaction { $0.animation = nil }
-    }
-
-    private var edge: some View {
-        Color.clear.frame(width: 8)
-            .overlay(alignment: .leading) { WorkspaceRule(vertical: true) }
-            .contentShape(Rectangle())
-            .onHover { over in if over { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { drag in
-                    let start = dragStart ?? store.t3Width
-                    dragStart = start
-                    store.resizeT3(to: start - drag.translation.width)
-                }
-                .onEnded { _ in dragStart = nil })
-            .accessibilityElement().accessibilityLabel("T3 panel width")
-            .accessibilityValue("\(Int(store.t3Width)) points")
-            .accessibilityAdjustableAction { change in
-                store.resizeT3(to: store.t3Width + (change == .increment ? 20 : -20))
-            }
     }
 }

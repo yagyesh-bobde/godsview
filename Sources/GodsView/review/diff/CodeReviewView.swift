@@ -16,12 +16,13 @@ struct CodeReviewView<Header: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            editorColumn
-                .frame(minWidth: Workspace.minimumDiffWidth, maxWidth: .infinity, maxHeight: .infinity)
-            WorkspacePane(store: store, visible: store.treeVisible, trailing: true) {
+            WorkspacePane(store: store, visible: store.treeVisible, trailing: false) {
                 FileTreeView(review: review, viewed: viewed, openSearch: { store.palette = .files }, width: store.sidebarWidth)
             }
+            editorColumn
+                .frame(minWidth: Workspace.minimumDiffWidth, maxWidth: .infinity, maxHeight: .infinity)
             T3Column(store: store, review: review, item: item)
+            ReferencesColumn(store: store, review: review)
         }.task(id: item.pr.diffRevision) { await viewed.refresh(item, client: store.client) }
     }
 
@@ -64,15 +65,6 @@ struct CodeReviewView<Header: View>: View {
 
     private var editorArea: some View {
             editor.frame(maxWidth: .infinity, maxHeight: .infinity)
-                // A soft fade at the right edge while long lines continue past the visible area.
-                // It starts below the sticky file header and only covers the last few columns.
-                .overlay(alignment: .trailing) {
-                    if review.diffContinuesRight && editorPhase == .stream {
-                        LinearGradient(colors: [Color(nsColor: CodeTheme.background).opacity(0), Color(nsColor: CodeTheme.background).opacity(0.9)],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .frame(width: 16).padding(.top, 24).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
                 // Scrolling updates the selected path. Only animate changes to what the editor shows.
                 .animation(Motion.swap(reduceMotion), value: editorPhase)
                 .clipped()
@@ -89,9 +81,6 @@ struct CodeReviewView<Header: View>: View {
                     review.toggleAllFiles()
                 }
             }
-            Button(action: store.toggleTree) { Image(systemName: "sidebar.right") }
-                .buttonStyle(IconButtonStyle(active: store.treeVisible))
-                .help("Toggle changed files sidebar (⌘L)").accessibilityLabel("Toggle changed files sidebar")
             toolIcon(store.focusingFile ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                      store.focusingFile ? "Exit full-screen file view" : "Full-screen file view (⇧⌘Return)", action: toggleFullScreen)
             if !review.filesLoading {
@@ -194,6 +183,8 @@ private struct FileEditor: View {
         return review.commentTarget(path: file.filename, range: range, item: item)
     }
 
+    private func findReferences(_ name: String) { review.findReferences(name, item: item, client: client) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
@@ -225,7 +216,7 @@ private struct FileEditor: View {
             Group {
                 if review.mode == .diff {
                     if let patch = file.patch, !patch.isEmpty {
-                        CodeTextView(text: patch, path: file.filename, mode: .diff, identity: "\(item.id)/\(review.commit ?? "all")/\(file.id)/\(file.sha)/\(item.pr.diffRevision)", fontSize: fontSize, commentForRows: commentForRows, compose: { review.fileComment = $0 }, findOnOpen: review.findOnOpen ? { review.findOnOpen = false } : nil)
+                        CodeTextView(text: patch, path: file.filename, mode: .diff, identity: "\(item.id)/\(review.commit ?? "all")/\(file.id)/\(file.sha)/\(item.pr.diffRevision)", fontSize: fontSize, commentForRows: commentForRows, compose: { review.fileComment = $0 }, findReferences: findReferences, findOnOpen: review.findOnOpen ? { review.findOnOpen = false } : nil)
                     } else {
                         VStack(spacing: 10) {
                             PatchRecoveryRow(file: file, item: item, review: review, client: client)
@@ -236,7 +227,7 @@ private struct FileEditor: View {
                 } else if let failure { ReviewError(message: failure) { retry += 1 } }
                 else if let source {
                     if source.isEmpty { Text("Empty file").foregroundStyle(Ink.dim) }
-                    else { CodeTextView(text: source, path: file.filename, mode: .source, identity: "blob/" + file.sha, fontSize: fontSize, commentForRows: commentForRows, compose: { review.fileComment = $0 }, findOnOpen: review.findOnOpen ? { review.findOnOpen = false } : nil) }
+                    else { CodeTextView(text: source, path: file.filename, mode: .source, identity: "blob/" + file.sha, fontSize: fontSize, commentForRows: commentForRows, compose: { review.fileComment = $0 }, findReferences: findReferences, findOnOpen: review.findOnOpen ? { review.findOnOpen = false } : nil) }
                 } else { ProgressView("Loading file…").controlSize(.small) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(Motion.swap(reduceMotion), value: review.mode)

@@ -53,16 +53,24 @@ struct WorkspaceToolbar: View {
                     }
                 }
             }
+            if store.pullRequestSidebarEnabled {
+                Button(action: store.togglePullRequestSidebar) { Image(systemName: "sidebar.right") }
+                    .buttonStyle(IconButtonStyle(active: store.pullRequestSidebarShown))
+                    .disabled(store.focusingFile)
+                    .help("Toggle pull requests sidebar (⇧⌘B)").accessibilityLabel("Toggle pull requests sidebar")
+            }
         }.font(.system(size: 13))
     }
 
     private var navigation: some View {
-        let sidebarShown = store.sidebarVisible && !store.focusingFile
+        // The title area lines up with the changed files sidebar on the left.
+        let sidebarShown = store.selected != nil && store.review.tab == .code && store.treeVisible
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
-                Button { store.sidebarVisible.toggle() } label: { Image(systemName: "sidebar.left") }
+                Button { store.review.tab = .code; store.toggleTree() } label: { Image(systemName: "sidebar.left") }
                     .buttonStyle(IconButtonStyle(active: false))
-                    .disabled(store.focusingFile).help("Toggle PR sidebar (⌘B)").accessibilityLabel("Toggle PR sidebar")
+                    .disabled(store.selected == nil)
+                    .help("Toggle changed files sidebar (⌘B)").accessibilityLabel("Toggle changed files sidebar")
                 HStack(spacing: 0) {
                     Text("Gods").fontWeight(.semibold)
                     Text("View").foregroundStyle(Ink.dim)
@@ -91,7 +99,7 @@ struct WorkspaceToolbar: View {
                 Label("Ask T3", systemImage: "sparkles")
             }
             .buttonStyle(ActionButtonStyle(kind: open ? .accent(Ink.purple) : .secondary)).fixedSize()
-            .help(open ? "Hide the T3 panel (⌥⌘T)" : "Ask T3 about this pull request (⌥⌘T)")
+            .help(open ? "Hide the T3 panel (⌘L)" : "Ask T3 about this pull request (⌘L)")
             .accessibilityValue(open ? "Panel shown" : "Panel hidden")
         } else {
             Button { openSettings() } label: {

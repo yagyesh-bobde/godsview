@@ -116,3 +116,10 @@ extension GitHubClient {
                             "-f", "path=" + path], as: item.account)
     }
 }
+
+extension GitHubClient {
+    /// The repository's files at `ref` as a gzipped tarball, read as the PR's account.
+    public func tarball(of repository: String, ref: String, as login: String) async throws -> Data {
+        try await read(["repos/\(repository)/tarball/\(ref)"], as: login)
+    }
+}

@@ -66,7 +66,9 @@ struct DiffStream: NSViewRepresentable {
         scroll.drawsBackground = true
         scroll.backgroundColor = CodeTheme.background
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        // Long lines wrap, so the diff never scrolls sideways.
+        scroll.hasHorizontalScroller = false
+        scroll.horizontalScrollElasticity = .none
         let table = DiffTable()
         let column = NSTableColumn(identifier: .init("patch"))
         column.resizingMask = []
@@ -75,7 +77,8 @@ struct DiffStream: NSViewRepresentable {
         table.headerView = nil
         table.style = .plain
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.rowHeight = 24
+        // The pinned header copies a header row, so the table's nominal row height is the header's.
+        table.rowHeight = CodeTheme.fileHeaderHeight
         table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.allowsMultipleSelection = true
@@ -112,6 +115,8 @@ struct DiffStream: NSViewRepresentable {
         private var observers: [NSObjectProtocol] = []
         private var layouts = DiffLineLayouts()
         private var fontSize: CGFloat = CodeTheme.defaultFontSize
+        /// How wide code may be before it wraps; 0 until the pane has a real width.
+        private var wrapWidth: CGFloat = 0
         private var prefetch: Task<Void, Never>?
         private var preparedBlock: Int?
         private var viewportUpdate: Task<Void, Never>?
@@ -152,6 +157,10 @@ struct DiffStream: NSViewRepresentable {
             table.compose = { [weak self] target in self?.review?.fileComment = target }
             table.askT3 = { [weak self] selection in self?.askQuestion(selection) }
             table.askQuestion = { [weak self] text in self?.review?.askAbout(text) }
+            table.findReferences = { [weak self] name in
+                guard let self, let item, let client else { return }
+                review?.findReferences(name, item: item, client: client)
+            }
             scroll.contentView.postsFrameChangedNotifications = true
             scroll.contentView.postsBoundsChangedNotifications = true
             observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
@@ -199,7 +208,7 @@ struct DiffStream: NSViewRepresentable {
                 self.collapsed = collapsed
                 rows = DiffRows(next, collapsed: collapsed)
                 pinnedFile = nil
-                sizeColumn()
+                sizeColumn(reloading: true)
                 table.reloadData()
                 if !replaced, let anchor, let index = next.indices[anchor], let rows {
                     let line = collapsed.contains(anchor) ? -1 : (previous?.line ?? -1)
@@ -314,8 +323,6 @@ struct DiffStream: NSViewRepresentable {
         /// width and horizontal offset. Only the few header views on screen are touched.
         private func refreshHeaderSlices() {
             guard let table, let scroll, let rows else { return }
-            let continues = scroll.documentVisibleRect.maxX < table.bounds.width - 4
-            if review?.diffContinuesRight != continues { review?.diffContinuesRight = continues }
             let slice = visibleSlice
             let visible = table.rows(in: scroll.documentVisibleRect)
             guard visible.length > 0, let first = rows.location(visible.location),
@@ -325,13 +332,52 @@ struct DiffStream: NSViewRepresentable {
             }
         }
 
-        private func sizeColumn() {
-            guard let column = table?.tableColumns.first, let scroll, let snapshot else { return }
-            // Wide code lines remain horizontally accessible, even when the viewport is narrow.
-            let width = max(scroll.contentSize.width, CGFloat(snapshot.longestLine + snapshot.lineDigits + 16) * CodeTheme.advance(for: fontSize))
+        /// The column always matches the pane; code wider than that wraps. When the width
+        /// changes, only rows whose code might wrap at the old or new width are re-measured.
+        private func sizeColumn(reloading: Bool = false) {
+            guard let table, let column = table.tableColumns.first, let scroll, let snapshot else { return }
+            let width = scroll.contentSize.width
             if abs(column.width - width) > 0.5 { column.width = width }
+            // Before the first layout the pane has no real width; wrapping to it would be wasted work.
+            let wrap = width < 120 ? 0 : CodeTheme.wrapWidth(rowWidth: width, digits: snapshot.lineDigits, fontSize: fontSize)
+            let previous = wrapWidth
+            wrapWidth = wrap
+            if !reloading && previous != wrap { noteWrappedHeights(from: previous, to: wrap) }
             refreshHeaderSlices()
             updatePinnedHeader()
+        }
+
+        private func noteWrappedHeights(from old: CGFloat, to new: CGFloat) {
+            guard let table, let snapshot, let rows, rows.count == table.numberOfRows else { return }
+            // A line can change height only if it may be wider than the narrower of the two widths.
+            let narrower = old == 0 || new == 0 ? max(old, new) : min(old, new)
+            let limit = narrower / CodeTheme.advance(for: fontSize)
+            var changed = IndexSet()
+            for (file, start) in rows.starts.enumerated() where !collapsed.contains(snapshot.files[file].filename) {
+                for (line, bound) in snapshot.columns[file].enumerated() where CGFloat(bound) > limit {
+                    changed.insert(start + 1 + line)
+                }
+            }
+            guard !changed.isEmpty else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: changed)
+            }
+            // Rows already on screen redraw their code at the new width.
+            let visible = table.rows(in: table.visibleRect)
+            for row in visible.location..<NSMaxRange(visible) where changed.contains(row) {
+                table.rowView(atRow: row, makeIfNecessary: false)?.needsDisplay = true
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            guard let snapshot, let rows, let loc = rows.location(row) else { return CodeTheme.fileHeaderHeight }
+            if rows.isGap(row) { return CodeTheme.fileGapHeight }
+            // File headers, and the recovery row of a file whose patch GitHub left out.
+            guard snapshot.lines[loc.file].indices.contains(loc.line) else { return CodeTheme.fileHeaderHeight }
+            if snapshot.lines[loc.file][loc.line].kind == .hunk { return CodeTheme.separatorHeight(fontSize: fontSize) }
+            let lines = wrapWidth > 0 ? layouts.lineCount(file: loc.file, line: loc.line, snapshot: snapshot, width: wrapWidth) : 1
+            return CodeTheme.diffRowHeight(lines: lines, fontSize: fontSize)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows?.count ?? 0 }
@@ -585,6 +631,25 @@ final class DiffTable: NSTableView {
 
     var commentTarget: ((IndexSet) -> FileCommentTarget?)?
     var compose: ((FileCommentTarget) -> Void)?
+    /// Opens the references panel for a name, like clicking a symbol on GitHub.
+    var findReferences: ((String) -> Void)?
+    private var menuName: String?
+
+    /// The name under a point in the table, if the point is on code.
+    func name(at point: NSPoint) -> String? {
+        let row = row(at: point)
+        guard row >= 0, let view = rowView(atRow: row, makeIfNecessary: false) as? DiffTextRow else { return nil }
+        return view.name(at: view.convert(point, from: self))
+    }
+
+    /// ⌘-click on a name shows where it is defined and used.
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), let name = name(at: convert(event.locationInWindow, from: nil)) {
+            findReferences?(name)
+            return
+        }
+        super.mouseDown(with: event)
+    }
     /// Returns the question text for the selected lines when T3 is set up, nil otherwise.
     var askT3: ((IndexSet) -> String?)?
     private var selectedQuestion: String?
@@ -595,6 +660,12 @@ final class DiffTable: NSTableView {
         if !selectedRowIndexes.contains(clicked) { selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false) }
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menuName = name(at: convert(event.locationInWindow, from: nil))
+        if let menuName {
+            let find = menu.addItem(withTitle: "Find References to “\(menuName)”", action: #selector(findMenuName), keyEquivalent: "")
+            find.target = self
+            menu.addItem(.separator())
+        }
         let entry = menu.addItem(withTitle: "Comment on selected lines…", action: #selector(commentSelection), keyEquivalent: "c")
         entry.keyEquivalentModifierMask = [.command, .option]
         entry.target = self
@@ -608,6 +679,10 @@ final class DiffTable: NSTableView {
         let copy = menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
         copy.target = self
         return menu
+    }
+
+    @objc private func findMenuName() {
+        if let menuName { findReferences?(menuName) }
     }
 
     @objc private func askSelection() {
@@ -635,7 +710,8 @@ private final class DiffTextRow: NSTableRowView {
     var comment: (() -> Void)?
     /// The gutter comment button, drawn over the +/− marker column so the line number stays legible.
     var bubble: NSRect {
-        NSRect(x: CodeTheme.inset + CGFloat(digits) * CodeTheme.advance(for: fontSize) + 3, y: 4, width: 16, height: 16)
+        NSRect(x: CodeTheme.inset + CGFloat(digits) * CodeTheme.advance(for: fontSize) + 3,
+               y: ((CodeTheme.lineHeight(for: fontSize) - 16) / 2).rounded(), width: 16, height: 16)
     }
     private var digits = CodeTheme.numberColumns
     private var fontSize = CodeTheme.defaultFontSize
@@ -660,11 +736,14 @@ private final class DiffTextRow: NSTableRowView {
         return row >= 0 && (row == table.hoveredRow || row == table.selectionEnd)
     }
 
-    private var line: CTLine?
+    private var line: DiffLineLayout?
+    /// The code split at the row's current width, kept until the width or line changes.
+    private var wrapped: (width: CGFloat, lines: [CTLine])?
     private var fill: NSColor?
     private var kind = PatchLine.Kind.context
-    func display(_ line: CTLine, text: String, kind: PatchLine.Kind, fill: NSColor?, digits: Int,
+    func display(_ line: DiffLineLayout, text: String, kind: PatchLine.Kind, fill: NSColor?, digits: Int,
                  fontSize: CGFloat = CodeTheme.defaultFontSize) {
+        if self.line !== line { wrapped = nil }
         self.line = line
         self.digits = digits
         self.fontSize = fontSize
@@ -675,7 +754,8 @@ private final class DiffTextRow: NSTableRowView {
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        if let fill {
+        // Separators draw their own rounded bar instead of a full-width band.
+        if let fill, kind != .hunk {
             fill.setFill()
             dirtyRect.intersection(visibleRect).fill()
         }
@@ -684,31 +764,30 @@ private final class DiffTextRow: NSTableRowView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let context = NSGraphicsContext.current?.cgContext, let line else { return }
-        // A gutter band separates line numbers from code; changed rows also get a crisp
-        // colored edge, so the change reads at a glance even with a soft row fill.
-        let gutter = NSRect(x: 0, y: 0, width: CodeTheme.gutterWidth(digits, fontSize: fontSize), height: bounds.height)
-        switch kind {
-        case .addition: CodeTheme.additionGutter.setFill()
-        case .deletion: CodeTheme.deletionGutter.setFill()
-        case .hunk: CodeTheme.hunkFill.setFill()
-        case .note: CodeTheme.background.setFill()
-        default: CodeTheme.gutterFill.setFill()
+        let step = CodeTheme.lineHeight(for: fontSize)
+        let start = CodeTheme.codeStart(digits, fontSize: fontSize)
+        if kind == .hunk {
+            drawSeparator(line, start: start, context: context)
+            return
         }
-        gutter.intersection(dirtyRect).fill()
-        // Crisp 1px boundary between the line-number column and code on non-hunk rows.
-        if kind != .hunk {
-            let scale = window?.backingScaleFactor ?? 2
-            CodeTheme.gutterRule.setFill()
-            NSRect(x: gutter.maxX - 1 / scale, y: 0, width: 1 / scale, height: bounds.height)
-                .intersection(dirtyRect).fill()
-        } else {
-            let scale = window?.backingScaleFactor ?? 2
-            NSColor(white: 1, alpha: 0.05).setFill()
-            NSRect(x: 0, y: 0, width: bounds.width, height: 1 / scale).intersection(dirtyRect).fill()
-        }
-        if kind == .addition || kind == .deletion {
-            (kind == .addition ? CodeTheme.additionEdge : CodeTheme.deletionEdge).setFill()
+        // The edge bar is solid for additions and dashed for deletions, so the change type
+        // reads without color too (there is no +/− column).
+        if kind == .addition {
+            CodeTheme.additionEdge.setFill()
             NSRect(x: 0, y: 0, width: CodeTheme.edge, height: bounds.height).intersection(dirtyRect).fill()
+        } else if kind == .deletion {
+            CodeTheme.deletionEdge.setFill()
+            var y: CGFloat = 0
+            while y < bounds.height {
+                NSRect(x: 0, y: y, width: CodeTheme.edge, height: 2).intersection(dirtyRect).fill()
+                y += 4
+            }
+        }
+        let width = CodeTheme.wrapWidth(rowWidth: bounds.width, digits: digits, fontSize: fontSize)
+        if wrapped?.width != width { wrapped = (width, line.lines(width: width)) }
+        let pieces = wrapped?.lines ?? [line.body]
+        if !line.emphasis.isEmpty, kind == .addition || kind == .deletion {
+            drawChangedWords(line.emphasis, pieces: pieces, start: start, step: step)
         }
         context.saveGState()
         context.textMatrix = .identity
@@ -716,12 +795,73 @@ private final class DiffTextRow: NSTableRowView {
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
         }
+        // The first line sits at the top; wrapped lines follow one line height apart.
         let font = CodeTheme.font(size: fontSize)
-        let baseline = ((bounds.height - (font.ascender - font.descender)) / 2 - font.descender).rounded()
-        context.textPosition = CGPoint(x: CodeTheme.inset, y: baseline)
-        CTLineDraw(line, context)
+        let firstBaseline = bounds.height - step + ((step - (font.ascender - font.descender)) / 2 - font.descender).rounded()
+        context.textPosition = CGPoint(x: CodeTheme.inset, y: firstBaseline)
+        CTLineDraw(line.gutter, context)
+        for (index, piece) in pieces.enumerated() {
+            context.textPosition = CGPoint(x: start, y: firstBaseline - CGFloat(index) * step)
+            CTLineDraw(piece, context)
+        }
         context.restoreGState()
         if comment != nil && showsBubble { drawCommentButton() }
+    }
+
+    /// The name under a point in this row's code, using the lines as last drawn.
+    func name(at point: NSPoint) -> String? {
+        guard let line, kind != .hunk else { return nil }
+        let step = CodeTheme.lineHeight(for: fontSize)
+        let pieces = wrapped?.lines ?? [line.body]
+        let fromTop = isFlipped ? point.y : bounds.height - point.y
+        let index = Int(fromTop / step)
+        let x = point.x - CodeTheme.codeStart(digits, fontSize: fontSize)
+        guard pieces.indices.contains(index), x >= 0,
+              x <= CGFloat(CTLineGetTypographicBounds(pieces[index], nil, nil, nil)) else { return nil }
+        return line.identifier(around: CTLineGetStringIndexForPosition(pieces[index], CGPoint(x: x, y: 0)))
+    }
+
+    /// Tints the words that changed against the paired line, on whichever screen line they wrap to.
+    private func drawChangedWords(_ ranges: [NSRange], pieces: [CTLine], start: CGFloat, step: CGFloat) {
+        (kind == .addition ? CodeTheme.additionWord : CodeTheme.deletionWord).setFill()
+        for (index, piece) in pieces.enumerated() {
+            let span = CTLineGetStringRange(piece)
+            let top = isFlipped ? CGFloat(index) * step : bounds.height - CGFloat(index + 1) * step
+            for range in ranges {
+                let low = max(range.location, span.location), high = min(NSMaxRange(range), span.location + span.length)
+                guard high > low else { continue }
+                let x1 = CTLineGetOffsetForStringIndex(piece, low, nil), x2 = CTLineGetOffsetForStringIndex(piece, high, nil)
+                let box = NSRect(x: start + x1 - 1, y: top + 2, width: x2 - x1 + 2, height: step - 4)
+                NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).fill()
+            }
+        }
+    }
+
+    /// A quiet rounded bar standing for the unchanged lines between hunks, like T3 Code's
+    /// "N unmodified lines" rows. A label wider than the pane is shortened with an ellipsis.
+    private func drawSeparator(_ line: DiffLineLayout, start: CGFloat, context: CGContext) {
+        let bar = NSRect(x: 6, y: 2, width: max(0, bounds.width - 14), height: bounds.height - 4)
+        CodeTheme.separatorFill.setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 5, yRadius: 5).fill()
+        let available = bar.maxX - 10 - start
+        var label = line.body
+        if line.bodyWidth > available, available > 0 {
+            let font = NSFont.systemFont(ofSize: max(10.5, fontSize - 1))
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [
+                .font: font, .foregroundColor: CodeTheme.separatorText]))
+            label = CTLineCreateTruncatedLine(line.body, Double(available), .end, ellipsis) ?? line.body
+        }
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        _ = CTLineGetTypographicBounds(label, &ascent, &descent, nil)
+        context.saveGState()
+        context.textMatrix = .identity
+        if isFlipped {
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.textPosition = CGPoint(x: start, y: ((bounds.height - ascent - descent) / 2 + descent).rounded())
+        CTLineDraw(label, context)
+        context.restoreGState()
     }
 
     private func drawCommentButton() {
@@ -755,17 +895,14 @@ private final class DiffHeaderRow: NSTableRowView {
     override var needsUpdateConstraints: Bool { get { false } set {} }
 }
 
-/// Quiet dark recess separating one expanded file block from the next.
+/// Plain space separating one expanded file block from the next, as in T3 Code.
 private final class DiffGapRow: NSTableRowView {
     /// Rows are laid out by hand, never with constraints. Without this, every row the table
     /// adds while scrolling asks the whole SwiftUI window to re-measure itself.
     override var needsUpdateConstraints: Bool { get { false } set {} }
     override func draw(_ dirtyRect: NSRect) {
-        CodeTheme.fileGapFill.setFill()
+        CodeTheme.background.setFill()
         dirtyRect.fill()
-        let scale = window?.backingScaleFactor ?? 2
-        NSColor(white: 1, alpha: 0.06).setFill()
-        NSRect(x: 0, y: 0, width: bounds.width, height: 1 / scale).intersection(dirtyRect).fill()
     }
 }
 
@@ -784,7 +921,6 @@ private final class DiffHeader: NSView {
     var markViewed: (() -> Void)?
     var comment: (() -> Void)?
     let stats = NSTextField(labelWithString: "")
-    private let statusBadge = StatusBadge()
     private let actionDivider = NSView()
 
     var fold: (() -> Void)?
@@ -796,7 +932,7 @@ private final class DiffHeader: NSView {
         toggle.imageHugsTitle = true
         // Folders truncate from the left so the file name itself stays visible.
         (toggle.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingHead
-        toggle.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
+        toggle.font = .systemFont(ofSize: 12, weight: .regular)
         toggle.contentTintColor = NSColor(Ink.dim)
         toggle.target = self
         toggle.action = #selector(toggleFile)
@@ -812,18 +948,17 @@ private final class DiffHeader: NSView {
         commentButton.toolTip = "Comment on this file. For a line comment, select diff rows and Control-click."
         actionDivider.wantsLayer = true
         actionDivider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.1).cgColor
-        for view in [toggle, statusBadge, stats, fileButton, commentButton, actionDivider, viewedButton] { addSubview(view) }
+        for view in [toggle, stats, fileButton, commentButton, actionDivider, viewedButton] { addSubview(view) }
     }
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        // A quiet step above the code surface so the sticky header reads apart from hunk rows.
-        CodeTheme.headerFill.setFill()
+        // Like T3 Code, the header shares the black code surface; one hairline below it keeps
+        // the sticky header apart from the code scrolling underneath.
+        CodeTheme.background.setFill()
         bounds.fill()
         let scale = window?.backingScaleFactor ?? 2
-        NSColor(white: 1, alpha: 0.06).setFill()
-        NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - 1 / scale, width: bounds.width, height: 1 / scale).fill()
-        NSColor(white: 1, alpha: 0.1).setFill()
+        CodeTheme.headerRule.setFill()
         NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 / scale : 0, width: bounds.width, height: 1 / scale).fill()
     }
 
@@ -856,32 +991,25 @@ private final class DiffHeader: NSView {
             chip.frame = NSRect(x: right, y: mid(size.height), width: size.width, height: size.height)
             right -= 2
         }
+        // The line counts sit with the actions on the right, as in T3 Code.
         right -= 8
         let statsWidth = ceil(stats.attributedStringValue.size().width) + 4
         let statsHeight = stats.intrinsicContentSize.height
         right -= statsWidth
         stats.frame = NSRect(x: right, y: mid(statsHeight), width: statsWidth, height: statsHeight)
-        right -= 8 + 16
-        statusBadge.frame = NSRect(x: right, y: mid(16), width: 16, height: 16)
-        let available = max(0, right - 8 - (start + 10))
+        let available = max(0, right - 10 - (start + 8))
         // The collapse target spans the full row height.
-        toggle.frame = NSRect(x: start + 10, y: 0,
+        toggle.frame = NSRect(x: start + 8, y: 0,
                               width: min(available, toggle.intrinsicContentSize.width), height: bounds.height)
-        // Keep the counts and badge beside the path rather than floating at the far right.
-        let shift = right - (toggle.frame.maxX + 8)
-        if shift > 0 {
-            statusBadge.frame.origin.x -= shift
-            stats.frame.origin.x -= shift
-        }
     }
 
     func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int) {
         needsLayout = true
         let slash = path.lastIndex(of: "/").map { path.index(after: $0) } ?? path.startIndex
         let title = NSMutableAttributedString(string: " " + path[..<slash], attributes: [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .regular), .foregroundColor: NSColor(Ink.dim)])
+            .font: NSFont.systemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(Ink.dim)])
         title.append(NSAttributedString(string: String(path[slash...]), attributes: [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor(Ink.text)]))
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(Ink.text)]))
         toggle.attributedTitle = title
         toggle.setAccessibilityLabel(path)
         toggle.setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
@@ -889,13 +1017,9 @@ private final class DiffHeader: NSView {
                              accessibilityDescription: collapsed ? "Expand" : "Collapse")
         toggle.image = symbol?.withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
         toggle.toolTip = (collapsed ? "Expand " : "Collapse ") + path
-        let tint: NSColor = status == "removed" ? NSColor(Ink.red) : (status == "added" ? NSColor(Ink.green) : NSColor(Ink.blue))
-        statusBadge.letter = status == "added" ? "A" : (status == "removed" ? "D" : (status == "renamed" ? "R" : "M"))
-        statusBadge.tint = tint.usingColorSpace(.sRGB) ?? .blue
-        statusBadge.toolTip = status.capitalized
-        statusBadge.setAccessibilityLabel(status.capitalized)
-        let counts = NSMutableAttributedString(string: "+\(additions)", attributes: [.foregroundColor: NSColor(Ink.green)])
-        counts.append(NSAttributedString(string: "  −\(deletions)", attributes: [.foregroundColor: NSColor(Ink.red)]))
+        toggle.setAccessibilityHelp(status.capitalized)
+        let counts = NSMutableAttributedString(string: "+\(additions)", attributes: [.foregroundColor: CodeTheme.additionNumber])
+        counts.append(NSAttributedString(string: " −\(deletions)", attributes: [.foregroundColor: CodeTheme.deletionNumber]))
         counts.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
                             range: NSRange(location: 0, length: counts.length))
         stats.attributedStringValue = counts
@@ -904,24 +1028,6 @@ private final class DiffHeader: NSView {
     @objc private func toggleViewed() { markViewed?() }
     @objc private func commentOnFile() { comment?() }
     @objc private func showFile() { openFile?() }
-}
-
-/// The A / M / D / R letter for a file's change type, centered in a rounded square.
-private final class StatusBadge: NSView {
-    var letter = "M" { didSet { needsDisplay = true } }
-    var tint = NSColor.blue { didSet { needsDisplay = true } }
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4.5, yRadius: 4.5)
-        tint.withAlphaComponent(0.14).setFill()
-        shape.fill()
-        tint.withAlphaComponent(0.28).setStroke()
-        shape.lineWidth = 0.75
-        shape.stroke()
-        let text = NSAttributedString(string: letter, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold), .foregroundColor: tint])
-        let size = text.size()
-        text.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2)))
-    }
 }
 
 /// A small rounded AppKit button that matches the SwiftUI controls. It draws itself (no extra

@@ -31,6 +31,24 @@ import Testing
         ("code-scrolled-wide", CGSize(width: 1440, height: 900), { _ in }),
         ("code-midscroll-wide", CGSize(width: 1440, height: 900), { _ in }),
         ("code-compact", CGSize(width: 960, height: 640), { _ in }),
+        ("code-references-wide", CGSize(width: 1440, height: 900), { store in
+            let file = store.review.files.first { $0.filename.hasSuffix(".tsx") }?.filename ?? "src/a.tsx"
+            let match = { (path: String, line: Int, text: String, definition: Bool) in
+                ReferenceMatch(path: path, line: line, text: text, isDefinition: definition)
+            }
+            store.review.references = ReferenceSearch(name: "useGridSize", repository: "orbit-labs/orbit-mobile", commit: "4f2a9c1e",
+                results: ReferenceResults(
+                    definitions: [match(file, 7, "export function useGridSize(section: SectionPayload) {", true)],
+                    references: [match("src/feed/components/CardGridSection.tsx", 12, "const { rows, columns } = useGridSize(section);", false),
+                                 match("src/feed/components/CardGridSection.tsx", 40, "// useGridSize clamps to 6 rows", false),
+                                 match("src/screens/home/HomeFeed.tsx", 88, "import { useGridSize } from '../../feed/hooks';", false)],
+                    truncated: false))
+            store.review.referencesVisible = true
+        }),
+        // A source file, for syntax colors and changed-word tints.
+        ("code-source-wide", CGSize(width: 1440, height: 900), { store in
+            if let file = store.review.files.first(where: { $0.filename.hasSuffix(".tsx") }) { store.review.reveal(file.filename) }
+        }),
         ("code-collapsed-files-compact", CGSize(width: 960, height: 640), { store in store.review.toggleAllFiles() }),
         ("code-t3-wide", CGSize(width: 1440, height: 900), { store in store.review.toggleT3() }),
         ("code-t3-compact", CGSize(width: 960, height: 640), { store in store.review.toggleT3() }),

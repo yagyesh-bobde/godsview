@@ -305,17 +305,18 @@ private final class FileTreeCell: NSTableRowView {
             let color = seen ? NSColor(Ink.green) : (current ? NSColor(Ink.dim) : Self.faint)
             drawIcon(seen ? "checkmark.circle.fill" : "doc.text", x: leading, width: 13, size: 11,
                      colors: seen ? [NSColor(Ink.detail), color] : [color])
-            let textColor = NSColor(seen ? Ink.dim : (current || hovered ? Ink.text : Ink.prose))
+            // Like T3 Code, a file name takes its change color; viewed files step back.
+            let (letter, tint) = switch file.status {
+            case "added": ("A", CodeTheme.treeAdded)
+            case "removed": ("D", CodeTheme.treeRemoved)
+            case "renamed": ("R", CodeTheme.treeRenamed)
+            default: ("M", CodeTheme.treeModified)
+            }
+            let textColor = seen ? NSColor(Ink.dim) : (current || hovered ? tint.highlight(withLevel: 0.25) ?? tint : tint)
             let font = NSFont.systemFont(ofSize: narrow ? 11.5 : 12, weight: current ? .medium : .regular)
             drawText(row.name, x: leading + 18, width: bounds.width - leading - 42, font: font, color: textColor, truncation: .byTruncatingMiddle)
-            let (letter, tint) = switch file.status {
-            case "added": ("A", Ink.green)
-            case "removed": ("D", Ink.red)
-            case "renamed": ("R", Ink.blue)
-            default: ("M", Ink.blue)
-            }
-            drawText(letter, x: bounds.width - 20, width: 10, font: .monospacedSystemFont(ofSize: 10, weight: .bold),
-                     color: NSColor(tint), truncation: .byClipping)
+            drawText(letter, x: bounds.width - 20, width: 10, font: .monospacedSystemFont(ofSize: 10, weight: .semibold),
+                     color: tint, truncation: .byClipping)
         } else {
             drawIcon(collapsed ? "chevron.right" : "chevron.down", x: leading, width: 9, size: 8, colors: [Self.faint])
             drawIcon("folder", x: leading + 14, width: 13, size: 11, colors: [Self.faint])

@@ -11,12 +11,16 @@ enum CodeColors {
         ##"((?<![\w$])#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b(and|as|class|def|elif|else|end|false|for|from|if|import|in|is|lambda|module|nil|none|None|not|null|or|pass|require|return|self|then|true|True|False|while|yield|yes|no)\b|\b([A-Z][A-Za-z0-9_]+)\b|\b(\d+(?:\.\d+)?)\b"##)
     private static let tokens = try! NSRegularExpression(pattern:
         ##"(//[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b(actor|as|async|await|break|case|catch|class|const|continue|default|defer|else|enum|export|extends|false|final|fn|for|from|func|function|guard|if|impl|import|in|interface|let|match|new|nil|null|override|private|public|return|self|static|struct|switch|throw|throws|trait|true|try|type|var|while)\b|\b([A-Z][A-Za-z0-9_]+)\b|\b(\d+(?:\.\d+)?)\b"##)
-    /// ≥ 4.5:1 on the context, addition and deletion row backgrounds.
-    private static let comment = NSColor(white: 0.66, alpha: 1)
-    private static let literal = NSColor(srgbRed: 0.65, green: 0.85, blue: 0.72, alpha: 1)
-    private static let keyword = NSColor(srgbRed: 0.79, green: 0.68, blue: 0.93, alpha: 1)
-    private static let typeName = NSColor(srgbRed: 0.62, green: 0.82, blue: 0.98, alpha: 1)
-    private static let number = NSColor(srgbRed: 0.95, green: 0.80, blue: 0.56, alpha: 1)
+    /// T3 Code's dark palette, measured from its diff: orange keys and keywords, green strings,
+    /// cyan numbers, grey comments. All stay ≥ 4.5:1 on the black and tinted rows.
+    private static let comment = NSColor(white: 0.56, alpha: 1)
+    private static let literal = NSColor(srgbRed: 0.40, green: 0.80, blue: 0.47, alpha: 1)
+    private static let keyword = NSColor(srgbRed: 1.0, green: 0.52, blue: 0.37, alpha: 1)
+    private static let typeName = NSColor(srgbRed: 0.47, green: 0.75, blue: 0.95, alpha: 1)
+    private static let number = NSColor(srgbRed: 0.37, green: 0.73, blue: 0.86, alpha: 1)
+    /// YAML mapping keys, which T3 tints like keywords.
+    private static let yamlKeys = try! NSRegularExpression(pattern: #"^[ \t-]*([A-Za-z_][\w.-]*)[ \t]*:(?=\s|$)"#,
+                                                           options: .anchorsMatchLines)
 
     /// Markdown docs are common in reviews: tint headings, `code` spans and **bold** text.
     private static let markdown = try! NSRegularExpression(pattern: #"((?:^|(?<=\s))#{1,6}\s+[^\n]+)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)"#)
@@ -29,7 +33,7 @@ enum CodeColors {
         if content.length < 512_000, ext == "md" || ext == "markdown" || ext == "mdx" {
             markdown.enumerateMatches(in: content.string, range: searchRange) { match, _, _ in
                 guard let match else { return }
-                let color: NSColor = match.range(at: 1).location != NSNotFound ? typeName
+                let color: NSColor = match.range(at: 1).location != NSNotFound ? keyword
                     : (match.range(at: 2).location != NSNotFound ? literal : emphasis)
                 content.addAttribute(.foregroundColor, value: color, range: match.range)
             }
@@ -38,6 +42,12 @@ enum CodeColors {
         let hash = hashExtensions.contains(ext)
         guard content.length < 512_000, hash || extensions.contains(ext) else { return }
         let source = content.string
+        if ext == "yaml" || ext == "yml" {
+            yamlKeys.enumerateMatches(in: source, range: searchRange) { match, _, _ in
+                guard let range = match?.range(at: 1), range.location != NSNotFound else { return }
+                content.addAttribute(.foregroundColor, value: keyword, range: range)
+            }
+        }
         (hash ? hashTokens : tokens).enumerateMatches(in: source, range: searchRange) { match, _, _ in
             guard let match else { return }
             let color: NSColor

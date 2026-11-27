@@ -22,7 +22,7 @@ If you already use `gh`, GodsView discovers your existing accounts. To connect a
 ## Using the inbox
 
 - Choose **Review requests**, **Authored by me**, or **Assigned to me**. A PR matching several queues appears once per account in the combined inbox.
-- The sidebar groups PRs by repository. Filter by title, repository, author, account, or PR number. GodsView remembers the selected account on launch. Control-click a repository heading and choose **Hide Repository** to remove its PRs from inboxes and searches across accounts. Restore it in **Settings → Hidden repositories**.
+- Switch PRs with **⌘K**. To keep a list of PRs on screen, turn on **Settings → Layout → Pull requests sidebar** (off by default). It opens on the right edge, and **⇧⌘B** shows or hides it. The sidebar groups PRs by repository. Filter by title, repository, author, account, or PR number. GodsView remembers the selected account on launch. Control-click a repository heading and choose **Hide Repository** to remove its PRs from inboxes and searches across accounts. Restore it in **Settings → Hidden repositories**.
 - Select a PR to inspect its description, review decision, branches, labels, and change totals. **Summary** and **Discussion** render GitHub Markdown. Discussion shows the latest 20 conversation comments and keeps the last conversation visible during refresh.
 - Bookmark a PR to find it under **Saved** while it is in your open inbox. **Comment** shows the posting identity and accepts GitHub Markdown.
 - Each refresh loads up to 50 recently updated open PRs per queue per account. The footer indicates when GitHub has more results. Click the external-link icon to open the full PR.
@@ -31,9 +31,11 @@ If you already use `gh`, GodsView discovers your existing accounts. To connect a
 
 The window header shows the repository and current PR. Drag its background to move GodsView between displays, or double-click it to enter or leave macOS fullscreen. Open the PR title menu to switch PRs within that repository.
 
-The **Code** tab opens with the PR diff and its changed-file tree. Scroll continuously through every changed file. Click a file header to fold its patch, or use **Collapse all** and **Expand all**. Selecting a path in the tree or palette expands it and scrolls it into view. The PR header folds as you scroll down and returns at the top. Use its chevron for manual control. Use **File** to read the complete UTF-8 blob for that revision, including the previous blob for deleted files when available. For an omitted text patch, **Load diff** compares the Git blobs against the PR merge base or the selected commit’s first parent. The generated patch opens inline and is cached. GitHub limits a PR or commit file listing to 3,000 entries.
+The **Code** tab opens with the PR diff and, on the left, its changed-file tree. Long lines wrap to the pane, so the diff never scrolls sideways. Changed words inside a replaced line are tinted more strongly than the row, and a bar marks how many unchanged lines sit between hunks. Scroll continuously through every changed file. Click a file header to fold its patch, or use **Collapse all** and **Expand all**. Selecting a path in the tree or palette expands it and scrolls it into view. The PR header folds as you scroll down and returns at the top. Use its chevron for manual control. Use **File** to read the complete UTF-8 blob for that revision, including the previous blob for deleted files when available. For an omitted text patch, **Load diff** compares the Git blobs against the PR merge base or the selected commit’s first parent. The generated patch opens inline and is cached. GitHub limits a PR or commit file listing to 3,000 entries.
 
-Drag either sidebar divider to resize both sidebars together. **Viewed** in a file header syncs that file’s review state to GitHub for the selected account. The file tree shows a checkmark beside viewed paths.
+Drag either sidebar divider to resize both sidebars together.
+
+**⌘-click** a name in the diff, or Control-click it and choose **Find References**, to list where it is defined and used. The panel opens on the right, in T3’s place. The first search in a PR downloads the repository at the reviewed commit once, through `gh`, and keeps the last few downloads in `~/Library/Caches/GodsView/Repositories`. Like GitHub’s search-based navigation, it matches the whole word and spots declarations such as `func name` or `const name`; it does not parse code. Files changed in the PR open in the diff; other files open on GitHub. In the single-file viewer, select or Control-click a name. **Viewed** in a file header syncs that file’s review state to GitHub for the selected account. The file tree shows a checkmark beside viewed paths.
 
 Use **Comment on file** in a diff header, or the comment button in the single-file viewer, to post a file-level review comment. For a line comment, select a row or Shift-click a contiguous range, then Control-click and choose **Comment on selected lines**. In the single-file viewer, select the text first. A line range must be within one diff hunk on the same side. The composer shows the path, revision, and posting account before submission.
 
@@ -52,9 +54,10 @@ Choose **All commits** above the diff to search the PR history by message or SHA
 | ⌘F | Find text inside the current patch or full file |
 | ⇧⌘Return | Enter or leave the full-screen file viewer |
 | ⌘R | Reload the app and restore the current review |
-| ⌘B | Toggle the PR sidebar |
-| ⌘L | Toggle the Changed files sidebar |
-| ⌥⌘T | Toggle the T3 panel for the selected PR |
+| ⌘B | Toggle the Changed files sidebar |
+| ⌘L | Toggle the T3 panel for the selected PR |
+| ⇧⌘B | Toggle the pull requests sidebar, when it is turned on in Settings |
+| ⌘-click a name | Find where it is defined and used |
 | Hold ⌘, then press 1–9 | Show numbered hints and open the corresponding visible PR |
 
 The global PR launcher searches all connected accounts. Paste a GitHub PR URL and press Return to open it, including private PRs accessible to a connected account and closed or merged PRs outside your inbox. Settings → Global shortcuts lets you record, disable, or reset its key combination.
@@ -63,9 +66,9 @@ In a search palette, use the arrow keys to select, Return to open, and Escape to
 
 ## Integrations
 
-Open **GodsView → Settings** (**⌘,**) or the sidebar gear, turn on **Linear MCP**, and enter the Streamable HTTP URL of your connected Linear MCP server or local bridge. **Check connection** checks whether it advertises the issue lookup tool. Summary shows the title, status, and link for issue IDs found in the PR title, source branch, or description. Linear is opt-in per installation.
+Open **GodsView → Settings** (**⌘,**), turn on **Linear MCP**, and enter the Streamable HTTP URL of your connected Linear MCP server or local bridge. **Check connection** checks whether it advertises the issue lookup tool. Summary shows the title, status, and link for issue IDs found in the PR title, source branch, or description. Linear is opt-in per installation.
 
-**T3 Code MCP** appears in Settings and can be enabled when the local `t3` command is installed. Keep the T3 server running. GodsView uses the CLI’s authenticated MCP thread commands. Open **Ask T3** from the PR toolbar, or choose **Actions → Ask T3** in a compact window. You can also press **⌥⌘T** or choose **Workspace → Toggle T3 Panel**. Select the corresponding T3 project folder the first time you use a repository. Start a review from **Review this pull request** in a new conversation. The picker offers the project default and models recently used in that project. Answers and follow-ups stay in an account-scoped conversation inside GodsView. You can also open the thread in T3.
+**T3 Code MCP** appears in Settings and can be enabled when the local `t3` command is installed. Keep the T3 server running. GodsView uses the CLI’s authenticated MCP thread commands. Open **Ask T3** from the PR toolbar, or choose **Actions → Ask T3** in a compact window. You can also press **⌘L** or choose **Workspace → Toggle T3 Panel**. Select the corresponding T3 project folder the first time you use a repository. Start a review from **Review this pull request** in a new conversation. The picker offers the project default and models recently used in that project. Answers and follow-ups stay in an account-scoped conversation inside GodsView. You can also open the thread in T3.
 
 The window toolbar includes **Comment**. The PR header includes **Close** and **Merge**. Expand the header to access these actions while reading a folded diff. Close and merge show the target and GitHub account before submission. Merge offers merge commit, squash, and rebase and sends the reviewed head SHA to GitHub.
 

@@ -67,7 +67,11 @@ struct SearchPalette: View {
         // Commands come right after pull requests so they are discoverable without a query.
         if mode == .global {
             add("refresh", "Commands", "arrow.clockwise", "Refresh inbox", "Sync GitHub accounts") { Task { await store.refresh() } }
-            add("sidebar", "Commands", "sidebar.left", "Toggle sidebar", "", shortcut: "⌘ B") { store.sidebarVisible.toggle() }
+            if store.pullRequestSidebarEnabled {
+                add("sidebar", "Commands", "sidebar.right", "Toggle pull requests sidebar", "", shortcut: "⇧ ⌘ B") {
+                    store.togglePullRequestSidebar()
+                }
+            }
             if store.selected != nil {
                 add("focus", "Commands", "rectangle.center.inset.filled", store.codeFocused ? "Restore sidebars" : "Hide sidebars",
                     "", shortcut: "⌥ ⌘ B") { review.tab = .code; store.toggleCodeFocus() }
@@ -75,11 +79,11 @@ struct SearchPalette: View {
             if store.selected != nil {
                 add("expand", "Commands", "arrow.up.left.and.arrow.down.right", "Toggle full-screen file view", "",
                     shortcut: "⇧ ⌘ ↩", toggleFullScreen)
-                add("tree", "Commands", "sidebar.right", "Toggle changed files sidebar", "", shortcut: "⌘ L") {
+                add("tree", "Commands", "sidebar.left", "Toggle changed files sidebar", "", shortcut: "⌘ B") {
                     review.tab = .code; store.toggleTree()
                 }
                 if !store.focusingFile {
-                    add("t3", "Commands", "sparkles", "Toggle T3 panel", "", shortcut: "⌥ ⌘ T",
+                    add("t3", "Commands", "sparkles", "Toggle T3 panel", "", shortcut: "⌘ L",
                         searchText: "Ask T3", review.toggleT3)
                 }
             }

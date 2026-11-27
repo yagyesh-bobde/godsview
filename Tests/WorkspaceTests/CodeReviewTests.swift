@@ -35,8 +35,23 @@ import Testing
     #expect(review.commit == nil)
 }
 
+@MainActor @Test func pullRequestSidebarIsOptInAndSitsOutsideTheReviewWidth() {
+    let defaults = UserDefaults(suiteName: "godsview.tests.\(UUID().uuidString)")!
+    let store = Workspace(preferences: defaults)
+    #expect(!store.pullRequestSidebarEnabled && !store.pullRequestSidebarShown)
+    store.togglePullRequestSidebar()
+    #expect(!store.pullRequestSidebarShown)
+    store.pullRequestSidebarEnabled = true
+    #expect(store.pullRequestSidebarShown && defaults.bool(forKey: "pullRequestSidebarEnabled"))
+    #expect(Workspace(preferences: defaults).pullRequestSidebarEnabled)
+    store.togglePullRequestSidebar()
+    #expect(!store.pullRequestSidebarShown)
+}
+
 @MainActor @Test func t3PanelKeepsTheDiffAndPanelControlsInTheWindow() {
     let store = Workspace()
+    // With the pull request list open, the tree, diff and T3 compete for what is left.
+    store.pullRequestSidebarEnabled = true
     store.windowWidth = 960
     store.review.tab = .summary
     store.review.toggleT3()
@@ -124,15 +139,43 @@ private actor SlowPullFiles: CommandRunning {
     #expect(lines[3].spokenLabel == "Old line 5, new line 5: same")
 }
 
-@Test func hunkHeadersReadAsLineRangesAndChangesKeepAMarker() {
+@Test func hunkHeadersReadAsLineRangesAndChangedNumbersTakeTheChangeColor() {
     let lines = PatchLine.parse("@@ -8,14 +8,15 @@ carousels: settled\n-old\n+new\n same")
     #expect(lines[0].hunkTitle == "Lines 8–22 (was 8–21)  ·  carousels: settled")
     #expect(PatchLine.parse("@@ -1 +1 @@")[0].hunkTitle == "Line 1")
     #expect(PatchLine.parse("@@ -0,0 +1,26 @@")[0].hunkTitle == "Added lines 1–26")
     #expect(PatchLine.parse("@@ -1,10 +0,0 @@")[0].hunkTitle == "Removed lines 1–10")
-    #expect(lines[1].attributed(path: "a.txt").string.hasPrefix("   8 − old"))
-    #expect(lines[2].attributed(path: "a.txt").string.hasPrefix("   8 + new"))
+    // Like T3 Code: no +/− column; the number is colored and the edge bar marks the change.
+    #expect(lines[1].attributed(path: "a.txt").string.hasPrefix("   8   old"))
+    #expect(lines[2].attributed(path: "a.txt").string.hasPrefix("   8   new"))
     #expect(lines[3].attributed(path: "a.txt").string.hasPrefix("   9   same"))
+    func numberColor(_ line: PatchLine) -> NSColor? {
+        line.attributed(path: "a.txt").attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+    }
+    #expect(numberColor(lines[1]) == CodeTheme.deletionNumber)
+    #expect(numberColor(lines[2]) == CodeTheme.additionNumber)
+    #expect(numberColor(lines[3]) == CodeTheme.gutterText)
+}
+
+@Test func separatorsCountTheUnchangedLinesBetweenHunks() {
+    let lines = PatchLine.parse("@@ -14,3 +16,3 @@ jobs:\n a\n-b\n+c\n@@ -31,2 +34,2 @@\n d\n e\n@@ -1 +1 @@")
+    let titles = PatchLine.separatorTitles(lines)
+    #expect(titles[0] == "15 unmodified lines  ·  jobs:")
+    #expect(titles[4] == "15 unmodified lines")
+    // A hunk with nothing hidden above it keeps its line range.
+    #expect(titles[7] == "Line 1")
+}
+
+@Test func changedWordsAreFoundBetweenPairedLines() {
+    let (old, new) = WordDiff.compare("run: npx eslint src", "run: npm run lint:files -- src App.tsx")
+    let oldText = "run: npx eslint src" as NSString, newText = "run: npm run lint:files -- src App.tsx" as NSString
+    #expect(old.map { oldText.substring(with: $0) } == ["npx eslint"])
+    #expect(new.map { newText.substring(with: $0) } == ["npm run lint:files --", "App.tsx"])
+    // Only paired lines get word tints; the unpaired addition does not.
+    let lines = PatchLine.parse("@@ -1,2 +1,3 @@\n-let a = 1\n+let a = 2\n+let b = 3")
+    let emphasis = WordDiff.emphasis(lines)
+    #expect(emphasis[1] == [NSRange(location: 8, length: 1)] && emphasis[2] == [NSRange(location: 8, length: 1)])
+    #expect(emphasis[3] == nil)
 }
 
 @Test func exactPRIdentifiersRankFirst() throws {
@@ -155,7 +198,7 @@ private actor SlowPullFiles: CommandRunning {
     let digits = CodeTheme.digits(for: 12341)
     #expect(digits == 5)
     #expect(CodeTheme.digits(for: 87) == CodeTheme.numberColumns)
-    #expect(lines[2].attributed(path: "a.txt", digits: digits).string.hasPrefix("12340 + new"))
+    #expect(lines[2].attributed(path: "a.txt", digits: digits).string.hasPrefix("12340   new"))
     #expect(ReviewSnapshot([ChangedFile(filename: "a.txt", previousFilename: nil, status: "modified", sha: "s",
                                         additions: 1, deletions: 1, patch: "@@ -12340,2 +12340,2 @@\n-old\n+new")]).lineDigits == 5)
 }
@@ -168,7 +211,7 @@ private actor SlowPullFiles: CommandRunning {
     let store = Workspace(preferences: defaults)
     #expect(store.codeFontSize == CodeTheme.defaultFontSize)
     store.stepCodeFontSize(1)
-    #expect(store.codeFontSize == 14)
+    #expect(store.codeFontSize == CodeTheme.defaultFontSize + 1)
     store.stepCodeFontSize(10)
     #expect(store.codeFontSize == CodeTheme.maxFontSize)
 
@@ -184,4 +227,26 @@ private actor SlowPullFiles: CommandRunning {
     let styled = line.attributed(path: "a.swift", digits: 4, fontSize: 15)
     let font = styled.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
     #expect(font?.pointSize == 15)
+}
+
+@Test func longDiffLinesWrapUnderTheCodeColumnInsteadOfScrollingSideways() {
+    let long = String(repeating: "word ", count: 60)
+    let snapshot = ReviewSnapshot([ChangedFile(filename: "a.txt", previousFilename: nil, status: "modified", sha: "s",
+                                               additions: 2, deletions: 0, patch: "@@ -1 +1,2 @@\n+short\n+" + long)])
+    // Bounds never undercount: tabs take eight columns and non-ASCII characters two.
+    #expect(PatchLine(text: "+\ta", old: nil, new: 1, kind: .addition).columnBound == 9)
+    #expect(PatchLine(text: "+🌿é", old: nil, new: 1, kind: .addition).columnBound == 4)
+    #expect(snapshot.columns[0][2] == long.utf8.count)
+
+    let layouts = DiffLineLayouts()
+    let advance = CodeTheme.advance(for: CodeTheme.defaultFontSize)
+    let width = advance * 80
+    #expect(layouts.lineCount(file: 0, line: 1, snapshot: snapshot, width: width) == 1)
+    let count = layouts.lineCount(file: 0, line: 2, snapshot: snapshot, width: width)
+    #expect(count == 4)
+    // The measured count matches the drawn lines, so row heights and drawing agree.
+    let drawn = layouts.layout(file: 0, line: 2, snapshot: snapshot).lines(width: width)
+    #expect(drawn.count == count)
+    for piece in drawn { #expect(CTLineGetTypographicBounds(piece, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(piece) <= width) }
+    #expect(CodeTheme.diffRowHeight(lines: 4) == 4 * CodeTheme.lineHeight())
 }

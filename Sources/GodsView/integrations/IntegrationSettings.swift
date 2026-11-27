@@ -12,6 +12,12 @@ struct IntegrationSettings: View {
 
     var body: some View {
         Form {
+            Section("Layout") {
+                Toggle("Pull requests sidebar", isOn: Binding(get: { store.pullRequestSidebarEnabled },
+                                                              set: { store.pullRequestSidebarEnabled = $0 }))
+                Text("Show the list of pull requests on the right edge (⇧⌘B toggles it). When it is off, switch pull requests with ⌘K.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             ShortcutSettings(shortcut: shortcut)
             if !store.hiddenRepositories.isEmpty {
                 Section("Hidden repositories") {

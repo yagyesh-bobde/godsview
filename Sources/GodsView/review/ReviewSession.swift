@@ -20,6 +20,16 @@ final class ReviewSession {
     var t3Request: T3PaneRequest?
     var t3PanelOpen: Bool { t3Visible && tab == .code }
 
+    /// The references panel shares the right column with T3; opening one closes the other.
+    var references: ReferenceSearch?
+    var referencesVisible = false
+    var referencesOpen: Bool { referencesVisible && references != nil && tab == .code }
+    var rightPanelOpen: Bool { t3PanelOpen || referencesOpen }
+    func closeRightPanel() {
+        t3Visible = false
+        referencesVisible = false
+    }
+
     func toggleT3() {
         if t3PanelOpen { t3Visible = false }
         else { openT3() }
@@ -27,8 +37,25 @@ final class ReviewSession {
 
     func openT3(_ request: T3PaneRequest = .ask(nil)) {
         tab = .code
+        referencesVisible = false
         t3Visible = true
         t3Request = request
+    }
+
+    /// Searches the PR's repository, at the commit being reviewed, for uses of `name`.
+    func findReferences(_ name: String, item: InboxItem, client: GitHubClient) {
+        guard ReferenceScanner.isIdentifier(name),
+              let sha = commit ?? item.pr.headRefOid else { return }
+        tab = .code
+        t3Visible = false
+        referencesVisible = true
+        let repository = item.pr.repository.nameWithOwner
+        if let references, references.name == name, references.commit == sha, references.repository == repository,
+           case .done = references.phase { return }
+        references?.cancel()
+        let search = ReferenceSearch(name: name, repository: repository, commit: sha)
+        references = search
+        search.start(account: item.account, client: client)
     }
     func askAbout(_ text: String) { openT3(.ask(text)) }
     func commentTarget(path: String, range: ReviewLineRange?, item: InboxItem) -> FileCommentTarget? {
@@ -64,8 +91,6 @@ final class ReviewSession {
         headerCollapsed.toggle()
     }
     var findOnOpen = false
-    /// True while the diff has wider lines to the right of the visible area.
-    var diffContinuesRight = false
     func reveal(_ path: String) {
         self.path = path
         collapsedFiles.remove(path)
