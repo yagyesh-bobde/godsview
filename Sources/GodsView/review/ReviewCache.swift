@@ -125,6 +125,17 @@ final class ReviewCache: Sendable {
         }
     }
 
+    private let assets = ReviewValues<AssetVersions>(bytes: 64 << 20, count: 60)
+    /// Both versions of a binary asset, for its preview card.
+    func asset(_ file: ChangedFile, item: InboxItem, commit: String?, client: GitHubClient) async throws -> AssetVersions {
+        let key = [item.id, commit ?? item.pr.diffRevision, file.sha, file.filename].joined(separator: "/")
+        return try await assets.value(key, cost: { $0.cost }) {
+            async let before = client.previousContents(of: file, on: item, commit: commit)
+            async let after: Data? = file.status == "removed" ? nil : client.blobData(of: file, on: item)
+            return AssetVersions(before: try await before, after: try await after)
+        }
+    }
+
     func source(_ file: ChangedFile, item: InboxItem, client: GitHubClient) async throws -> String {
         try await blobs.value(item.account + "/" + item.pr.repository.nameWithOwner + "/" + file.sha, cost: { $0.utf8.count }) {
             try await client.source(of: file, on: item)

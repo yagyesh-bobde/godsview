@@ -23,7 +23,7 @@ If you already use `gh`, GodsView discovers your existing accounts. To connect a
 
 - Choose **Review requests**, **Authored by me**, or **Assigned to me**. A PR matching several queues appears once per account in the combined inbox.
 - Switch PRs with **⌘K**. To keep a list of PRs on screen, turn on **Settings → Layout → Pull requests sidebar** (off by default). It opens on the right edge, and **⇧⌘B** shows or hides it. The sidebar groups PRs by repository. Filter by title, repository, author, account, or PR number. GodsView remembers the selected account on launch. Control-click a repository heading and choose **Hide Repository** to remove its PRs from inboxes and searches across accounts. Restore it in **Settings → Hidden repositories**.
-- Select a PR to inspect its description, review decision, branches, labels, and change totals. **Summary** and **Discussion** render GitHub Markdown. Discussion shows the latest 20 conversation comments and keeps the last conversation visible during refresh.
+- Select a PR to inspect its description (use **Edit** in Summary to change it on GitHub, with a Markdown preview), review decision, branches, labels, and change totals. **Summary** and **Discussion** render GitHub Markdown. Discussion shows the latest 20 conversation comments and keeps the last conversation visible during refresh.
 - Bookmark a PR to find it under **Saved** while it is in your open inbox. **Comment** shows the posting identity and accepts GitHub Markdown.
 - Each refresh loads up to 50 recently updated open PRs per queue per account. The footer indicates when GitHub has more results. Click the external-link icon to open the full PR.
 
@@ -32,6 +32,8 @@ If you already use `gh`, GodsView discovers your existing accounts. To connect a
 The window header shows the repository and current PR. Drag its background to move GodsView between displays, or double-click it to enter or leave macOS fullscreen. Open the PR title menu to switch PRs within that repository.
 
 The **Code** tab opens with the PR diff and, on the left, its changed-file tree. Long lines wrap to the pane, so the diff never scrolls sideways. Changed words inside a replaced line are tinted more strongly than the row, and a bar marks how many unchanged lines sit between hunks. Scroll continuously through every changed file. Click a file header to fold its patch, or use **Collapse all** and **Expand all**. Selecting a path in the tree or palette expands it and scrolls it into view. The PR header folds as you scroll down and returns at the top. Use its chevron for manual control. Use **File** to read the complete UTF-8 blob for that revision, including the previous blob for deleted files when available. For an omitted text patch, **Load diff** compares the Git blobs against the PR merge base or the selected commit’s first parent. The generated patch opens inline and is cached. GitHub limits a PR or commit file listing to 3,000 entries.
+
+Images and other binary assets (fonts, audio, video, PDFs, archives) show a card instead of a patch: images appear before and after on a transparency grid with their pixel size, and every version shows its file size and how much it changed. **Open** opens that version in its default app.
 
 Drag either sidebar divider to resize both sidebars together.
 

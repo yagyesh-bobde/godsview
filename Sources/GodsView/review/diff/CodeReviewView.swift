@@ -214,7 +214,12 @@ private struct FileEditor: View {
             }.padding(.horizontal, 10).frame(height: 35).background(Ink.rail)
             Divider()
             Group {
-                if review.mode == .diff {
+                if let asset = file.asset {
+                    // Binary assets preview the same way in Diff and File modes.
+                    ScrollView {
+                        AssetPreview(file: file, kind: asset, item: item, review: review, client: client, compact: false).padding(20)
+                    }
+                } else if review.mode == .diff {
                     if let patch = file.patch, !patch.isEmpty {
                         CodeTextView(text: patch, path: file.filename, mode: .diff, identity: "\(item.id)/\(review.commit ?? "all")/\(file.id)/\(file.sha)/\(item.pr.diffRevision)", fontSize: fontSize, commentForRows: commentForRows, compose: { review.fileComment = $0 }, findReferences: findReferences, findOnOpen: review.findOnOpen ? { review.findOnOpen = false } : nil)
                     } else {
@@ -234,7 +239,7 @@ private struct FileEditor: View {
         }.task(id: "\(review.mode)/\(file.sha)/\(retry)") {
             source = nil
             failure = nil
-            guard review.mode == .source else { return }
+            guard review.mode == .source, file.asset == nil else { return }
             do {
                 let result = try await review.cache.source(file, item: item, client: client)
                 if !Task.isCancelled { source = result }

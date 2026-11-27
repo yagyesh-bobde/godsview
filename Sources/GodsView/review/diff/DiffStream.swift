@@ -373,8 +373,12 @@ struct DiffStream: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             guard let snapshot, let rows, let loc = rows.location(row) else { return CodeTheme.fileHeaderHeight }
             if rows.isGap(row) { return CodeTheme.fileGapHeight }
-            // File headers, and the recovery row of a file whose patch GitHub left out.
-            guard snapshot.lines[loc.file].indices.contains(loc.line) else { return CodeTheme.fileHeaderHeight }
+            // File headers, and the row of a file whose patch GitHub left out: an asset
+            // preview card, or the recovery row for text.
+            guard snapshot.lines[loc.file].indices.contains(loc.line) else {
+                if loc.line >= 0, let asset = snapshot.files[loc.file].asset { return asset.rowHeight }
+                return CodeTheme.fileHeaderHeight
+            }
             if snapshot.lines[loc.file][loc.line].kind == .hunk { return CodeTheme.separatorHeight(fontSize: fontSize) }
             let lines = wrapWidth > 0 ? layouts.lineCount(file: loc.file, line: loc.line, snapshot: snapshot, width: wrapWidth) : 1
             return CodeTheme.diffRowHeight(lines: lines, fontSize: fontSize)
@@ -531,6 +535,12 @@ struct DiffStream: NSViewRepresentable {
                 configureHeader(header, file: loc.file)
                 header.visibleSlice = visibleSlice
                 return header
+            }
+            if snapshot.lines[loc.file].isEmpty, let item, let client, let asset = file.asset {
+                return NSHostingView(rootView: AssetPreview(file: file, kind: asset, item: item, review: review, client: client)
+                    .padding(.leading, CodeTheme.codeStart(snapshot.lineDigits, fontSize: fontSize))
+                    .padding(.vertical, 10).padding(.trailing, 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
             }
             if snapshot.lines[loc.file].isEmpty, let item, let client {
                 return NSHostingView(rootView: PatchRecoveryRow(file: file, item: item, review: review, client: client)

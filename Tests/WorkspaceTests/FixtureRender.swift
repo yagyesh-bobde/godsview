@@ -45,6 +45,9 @@ import Testing
                     truncated: false))
             store.review.referencesVisible = true
         }),
+        ("code-asset-wide", CGSize(width: 1440, height: 900), { store in
+            if let file = store.review.files.first(where: { $0.filename.hasSuffix(".png") }) { store.review.reveal(file.filename) }
+        }),
         // A source file, for syntax colors and changed-word tints.
         ("code-source-wide", CGSize(width: 1440, height: 900), { store in
             if let file = store.review.files.first(where: { $0.filename.hasSuffix(".tsx") }) { store.review.reveal(file.filename) }
@@ -218,11 +221,27 @@ struct FixtureCLI: CommandRunning {
         if joined.contains("query ViewedFiles") { return Self.viewed }
         if joined.contains("query Conversation") { return Self.conversation }
         if joined.contains("/pulls/482/files") { return Self.files }
+        // The image asset: its new blob, the merge base, and the older version there.
+        if joined.contains("/git/blobs/") { return Self.png(size: 96, hue: 0.42) }
+        if joined.contains("/compare/") { return Data(#"{"merge_base_commit":{"sha":"41d07e0"}}"#.utf8) }
+        if joined.contains("/contents/") { return Self.png(size: 64, hue: 0.6) }
         if joined.contains("/files") { return Data("[[]]".utf8) }
         throw CLIError("Fixture has no response for \(arguments.prefix(4))")
     }
 
     private static func json(_ value: Any) -> Data { try! JSONSerialization.data(withJSONObject: value) }
+
+    /// A small rounded badge image, standing in for an icon asset.
+    static func png(size: Int, hue: CGFloat) -> Data {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            NSColor(calibratedHue: hue, saturation: 0.65, brightness: 0.85, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: CGFloat(size) / 8, dy: CGFloat(size) / 8),
+                         xRadius: CGFloat(size) / 5, yRadius: CGFloat(size) / 5).fill()
+            return true
+        }
+        let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+        return rep.representation(using: .png, properties: [:])!
+    }
 
     private static func pr(_ number: Int, _ title: String, repo: String, author: String, minutesAgo: Int,
                            draft: Bool = false, decision: String? = "REVIEW_REQUIRED", files: Int = 3,
@@ -295,7 +314,7 @@ struct FixtureCLI: CommandRunning {
         "docs/analytics/card-viewed.md", "docs/feed/grid-system.md", "docs/feed/section-contract.md",
         "src/feed/components/cards/GridCard.styles.ts", "src/feed/components/cards/GridCard.tsx",
         "src/feed/components/CardGridSection.tsx", "src/feed/hooks/useGridRowViews.ts",
-        "src/feed/utils/renderedRows.ts", "src/feed/utils/sectionViews.ts",
+        "src/feed/utils/renderedRows.ts", "src/feed/utils/sectionViews.ts", "src/feed/assets/grid-badge@2x.png",
     ]
 
     static let viewed = json([["data": ["node": ["files": ["nodes": paths.enumerated().map { index, path in
@@ -358,6 +377,9 @@ struct FixtureCLI: CommandRunning {
         """
         let files: [[String: Any]] = paths.enumerated().map { index, path in
             let isDoc = path.hasSuffix(".md")
+            if path.hasSuffix(".png") {
+                return ["filename": path, "status": "modified", "sha": "blob\(index)", "additions": 0, "deletions": 0, "patch": NSNull()]
+            }
             return ["filename": path, "status": index == 6 ? "added" : "modified", "sha": "blob\(index)",
                     "additions": isDoc ? 8 : 12, "deletions": isDoc ? 4 : 2, "patch": isDoc ? markdown : code]
         }

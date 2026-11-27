@@ -141,3 +141,17 @@ private final class LinearProtocol: URLProtocol, @unchecked Sendable {
     #expect(code.contains("<br> stays <details>"))
     #expect(MarkdownHTML.inline(#"<img src="https://x.test/a.png" alt="Feed">"#) == "[Image: Feed](https://x.test/a.png)")
 }
+
+@Test func assetsAreRecognizedAndSizedForPreview() throws {
+    #expect(AssetKind.of("src/assets/icons/message-count-bubble@2x.png") == .image)
+    #expect(AssetKind.of("fonts/Inter.woff2") == .font && AssetKind.of("src/a.tsx") == nil)
+    #expect(DecodedAsset.change(from: 2000, to: 2500) == "+500 bytes (+25%)")
+    #expect(DecodedAsset.change(from: 4000, to: 3000)?.hasPrefix("−") == true)
+    #expect(DecodedAsset.change(from: 10, to: 10) == nil)
+    let png = FixtureCLI.png(size: 48, hue: 0.4)
+    let decoded = DecodedAsset(png, kind: .image)
+    #expect(decoded.bytes == png.count && decoded.image != nil)
+    // The fixture draws at 48 points; its pixel size depends on the screen scale, so check the shape.
+    let pixels = try #require(decoded.pixels)
+    #expect(pixels.width == pixels.height && pixels.width >= 48)
+}
