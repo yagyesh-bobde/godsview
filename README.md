@@ -37,6 +37,13 @@ Images and other binary assets (fonts, audio, video, PDFs, archives) show a card
 
 Drag either sidebar divider to resize both sidebars together.
 
+On a large PR, switch the file tree from **Folders** to **Type** or **AI**. The diff follows the same order, so you read the most important files first.
+
+- **Type** sorts files by path into sections: Payments & auth, App logic, Libraries, Build & Gradle, CI & tooling, Config, Tests, Docs, Assets & resources, Generated and Other. A source file goes into Payments & auth when its path mentions payments, billing, checkout, login, passwords or security.
+- **AI** asks T3 to group the files by feature and mark each group as high, medium or low risk, riskiest first. It needs T3 turned on and a local folder chosen for the repository in Settings. GodsView keeps the answer for each PR revision and shows Type sections while T3 works.
+
+Fold a section from its header, or Control-click it and choose **Mark Section as Viewed**. Each file header names its section.
+
 **⌘-click** a name in the diff, or Control-click it and choose **Find References**, to list where it is defined and used. The panel opens on the right, in T3’s place. The first search in a PR downloads the repository at the reviewed commit once, through `gh`, and keeps the last few downloads in `~/Library/Caches/GodsView/Repositories`. Like GitHub’s search-based navigation, it matches the whole word and spots declarations such as `func name` or `const name`; it does not parse code. Files changed in the PR open in the diff; other files open on GitHub. In the single-file viewer, select or Control-click a name. **Viewed** in a file header syncs that file’s review state to GitHub for the selected account. The file tree shows a checkmark beside viewed paths.
 
 Use **Comment on file** in a diff header, or the comment button in the single-file viewer, to post a file-level review comment. For a line comment, select a row or Shift-click a contiguous range, then Control-click and choose **Comment on selected lines**. In the single-file viewer, select the text first. A line range must be within one diff hunk on the same side. The composer shows the path, revision, and posting account before submission.

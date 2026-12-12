@@ -68,10 +68,12 @@ enum CodeTheme {
     static let treeRemoved = deletionNumber
     static let treeRenamed = color(0xFFCA00)
 
-    static let fileLabelSize: CGFloat = 12
-    static let fileActionSize: CGFloat = 11
+    /// File names in the tree, file headers and toolbars.
+    static let fileLabelSize: CGFloat = 14
+    /// Buttons, counts and notes beside file names.
+    static let fileActionSize: CGFloat = 13
     static var separatorFont: NSFont { .systemFont(ofSize: 11) }
-    static let fileHeaderHeight: CGFloat = 32
+    static let fileHeaderHeight: CGFloat = 38
     static let fileGapHeight: CGFloat = 14
     /// Height of a separator row between hunks.
     static func separatorHeight(fontSize: CGFloat = defaultFontSize) -> CGFloat { lineHeight(for: fontSize) + 4 }

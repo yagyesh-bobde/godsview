@@ -28,16 +28,24 @@ struct FileTreeView: View {
                     else { collapsed.removeAll() }
                 }
                 diffToolIcon(.search, "Quick open file (⌘P)", size: 24, action: openSearch)
-            }.padding(.leading, 12).padding(.trailing, 6).frame(height: 32)
+            }.padding(.leading, 12).padding(.trailing, 6).frame(height: 36)
             HStack(spacing: 6) {
                 DiffIcon.filter.label(size: 12).foregroundStyle(Color(nsColor: CodeTheme.mutedText))
                 TextField("Filter files…", text: $review.filter).textFieldStyle(.plain).accessibilityLabel("Filter file paths")
             }
             .font(.system(size: CodeTheme.fileLabelSize))
             .padding(.horizontal, 8)
-            .frame(height: 24)
+            .frame(height: 28)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
             .padding(.horizontal, 8).padding(.bottom, 6)
+            GroupingPicker(selection: $review.grouping)
+                .padding(.horizontal, 8).padding(.bottom, 6)
+            if review.grouping == .ai {
+                AIGroupStatus(groups: review.aiGroups, count: review.snapshot?.files.count ?? 0) {
+                    review.groupWithAI(item)
+                }
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            }
             Toggle("Hide viewed files", isOn: $hideViewed)
                 .toggleStyle(.checkbox).controlSize(.small)
                 .font(.system(size: CodeTheme.fileActionSize))
@@ -57,6 +65,7 @@ struct FileTreeView: View {
         .onChange(of: review.revealRequest) {
             guard let path = review.path else { return }
             collapsed = collapsed.filter { !path.hasPrefix($0 + "/") }
+            if let group = review.snapshot?.group(of: path) { collapsed.remove(FileSection.key(group.id)) }
         }
     }
 }
@@ -86,7 +95,7 @@ private struct FileTreeList: NSViewRepresentable {
         table.addTableColumn(column)
         table.headerView = nil
         table.style = .plain
-        table.rowHeight = 24
+        table.rowHeight = 30
         table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -180,9 +189,10 @@ private struct FileTreeList: NSViewRepresentable {
         private func configure(_ view: FileTreeCell, row index: Int) {
             guard let state else { return }
             let row = rows[index]
+            let viewedInSection = row.section.map { $0.paths.count { state.viewed[$0] == true } } ?? 0
             view.configure(row, current: row.file != nil && row.path == state.path,
                            seen: state.viewed[row.path] == true, collapsed: state.filter.isEmpty && state.collapsed.contains(row.path),
-                           narrow: state.narrow)
+                           narrow: state.narrow, viewedInSection: viewedInSection)
         }
 
         @objc func click(_ sender: NSTableView) { activate(sender.clickedRow) }
@@ -193,13 +203,15 @@ private struct FileTreeList: NSViewRepresentable {
 
         func folderMenu(at index: Int) -> NSMenu? {
             guard let state, rows.indices.contains(index), rows[index].file == nil else { return nil }
+            let section = rows[index].section
             let prefix = rows[index].path + "/"
             // Use the PR's viewed paths so the action includes descendants hidden by the tree filters.
-            let paths = state.viewed.keys.filter { $0.hasPrefix(prefix) }
+            let paths = section?.paths.filter { state.viewed[$0] != nil } ?? state.viewed.keys.filter { $0.hasPrefix(prefix) }
             let unviewed = paths.filter { state.viewed[$0] == false }.sorted()
             let menu = NSMenu()
             menu.autoenablesItems = false
-            let mark = menu.addItem(withTitle: "Mark Folder as Viewed", action: #selector(markFolderViewed(_:)), keyEquivalent: "")
+            let mark = menu.addItem(withTitle: section == nil ? "Mark Folder as Viewed" : "Mark Section as Viewed",
+                                    action: #selector(markFolderViewed(_:)), keyEquivalent: "")
             mark.target = self
             mark.representedObject = unviewed
             mark.isEnabled = !unviewed.isEmpty && state.pending.isDisjoint(with: paths)
@@ -221,7 +233,7 @@ private final class FileTreeScrollView: NSScrollView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        emptyMessage.font = .systemFont(ofSize: 11)
+        emptyMessage.font = .systemFont(ofSize: CodeTheme.fileActionSize)
         emptyMessage.textColor = NSColor(Ink.dim)
         emptyMessage.isHidden = true
         addSubview(emptyMessage)
@@ -305,13 +317,22 @@ private final class FileTreeCell: NSTableRowView {
     private var seen = false
     private var collapsed = false
     private var narrow = false
+    private var viewedInSection = 0
 
-    func configure(_ row: FileTreeRow, current: Bool, seen: Bool, collapsed: Bool, narrow: Bool) {
+    func configure(_ row: FileTreeRow, current: Bool, seen: Bool, collapsed: Bool, narrow: Bool, viewedInSection: Int = 0) {
         self.row = row
         self.current = current
         self.seen = seen
         self.collapsed = collapsed
         self.narrow = narrow
+        self.viewedInSection = viewedInSection
+        if let section = row.section {
+            toolTip = section.group.detail
+            setAccessibilityLabel("Section \(row.name), \(section.paths.count) files, \(viewedInSection) viewed")
+            setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            needsDisplay = true
+            return
+        }
         toolTip = row.path
         let change = switch row.file?.status {
         case "added": "added"
@@ -346,6 +367,10 @@ private final class FileTreeCell: NSTableRowView {
             shape.fill()
         }
 
+        if let section = row.section {
+            drawSection(section, hovered: hovered || focused)
+            return
+        }
         let leading = 9 + CGFloat(row.depth) * (narrow ? 11 : 16)
         if let file = row.file {
             let (icon, color) = seen ? (DiffIcon.check, UInt32(0x07C480)) : fileIcon(for: row.name)
@@ -369,6 +394,28 @@ private final class FileTreeCell: NSTableRowView {
             CodeTheme.treeModified.withAlphaComponent(0.45).setFill()
             NSBezierPath(ovalIn: NSRect(x: bounds.width - 18, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
         }
+    }
+
+    /// A section header: fold chevron, a dot in the section's color, its name, and how many
+    /// of its files are viewed.
+    private func drawSection(_ section: FileSection, hovered: Bool) {
+        if !current && !hovered {
+            NSColor(white: 1, alpha: 0.025).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6).fill()
+        }
+        drawIcon(collapsed ? .right : .down, x: 9, size: 16, ink: 0xA1A1A1)
+        CodeTheme.color(section.group.tint).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 30, y: (bounds.height - 8) / 2, width: 8, height: 8)).fill()
+        let total = section.paths.count
+        let done = viewedInSection == total
+        let count = viewedInSection > 0 ? "\(viewedInSection)/\(total)" : "\(total)"
+        let countFont = CodeTheme.font(size: CodeTheme.fileActionSize)
+        let countWidth = ceil((count as NSString).size(withAttributes: [.font: countFont]).width)
+        drawText(count, x: bounds.width - 14 - countWidth, width: countWidth + 2, font: countFont,
+                 color: done ? CodeTheme.additionStat : CodeTheme.mutedText, truncation: .byClipping)
+        drawText(row?.name ?? "", x: 46, width: bounds.width - 46 - countWidth - 24,
+                 font: .systemFont(ofSize: CodeTheme.fileLabelSize, weight: .semibold),
+                 color: done ? CodeTheme.mutedText : CodeTheme.headerText, truncation: .byTruncatingTail)
     }
 
     private func fileIcon(for name: String) -> (DiffIcon, UInt32) {
@@ -399,5 +446,83 @@ private final class FileTreeCell: NSTableRowView {
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
         let height = ceil(font.ascender - font.descender + font.leading)
         string.draw(in: NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height))
+    }
+}
+
+/// Folders, Type or AI: how the tree and the diff order the changed files.
+private struct GroupingPicker: View {
+    @Binding var selection: FileGrouping
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(FileGrouping.allCases, id: \.self) { option in
+                Button { selection = option } label: {
+                    HStack(spacing: 4) {
+                        if option == .ai { Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold)) }
+                        Text(option.rawValue)
+                    }
+                    .font(.system(size: CodeTheme.fileActionSize, weight: selection == option ? .semibold : .regular))
+                    .foregroundStyle(Color(nsColor: selection == option ? CodeTheme.headerText : CodeTheme.mutedText))
+                    .frame(maxWidth: .infinity).frame(height: 24)
+                    .background(selection == option ? Color.white.opacity(0.09) : .clear,
+                                in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(Self.help(option))
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Group files by")
+    }
+
+    private static func help(_ option: FileGrouping) -> String {
+        switch option {
+        case .folders: "Show files by folder"
+        case .kind: "Group files by type: payments and auth, logic, libraries, build, CI and more, most important first"
+        case .ai: "Ask T3 to group files by feature, riskiest first"
+        }
+    }
+}
+
+/// What T3 is doing with the AI grouping, and the button that starts it.
+private struct AIGroupStatus: View {
+    let groups: AIFileGroups
+    let count: Int
+    let start: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch groups.phase {
+            case .idle:
+                Button(action: start) { Label("Ask T3 to group \(count) files", systemImage: "sparkles") }
+                    .buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
+                note("Showing Type groups until T3 answers.")
+            case .running:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    note("T3 is reading the files. Showing Type groups for now.")
+                }
+            case .done:
+                HStack(spacing: 6) {
+                    note("Grouped by T3")
+                    Spacer(minLength: 4)
+                    Button("Regroup", action: start).buttonStyle(.link).font(.system(size: CodeTheme.fileActionSize))
+                }
+            case .failed(let message):
+                Text(message).font(.system(size: CodeTheme.fileActionSize)).foregroundStyle(Ink.red)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Button("Try again", action: start).buttonStyle(.link).font(.system(size: CodeTheme.fileActionSize))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: CodeTheme.fileActionSize)).foregroundStyle(Color(nsColor: CodeTheme.mutedText))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

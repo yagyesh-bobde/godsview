@@ -19,9 +19,12 @@ final class ReviewSnapshot: Sendable {
     /// Each file sizes its gutter using the largest line number in its patch.
     let lineDigits: [Int]
     let cost: Int
+    /// The section of each file, parallel to `files`. Nil when files keep their folder order.
+    let groups: [FileGroup]?
 
     init(_ files: [ChangedFile]) {
         self.files = files
+        groups = nil
         var lookup: [String: Int] = [:]
         var bytes = 0
         var digits: [Int] = []
@@ -45,6 +48,59 @@ final class ReviewSnapshot: Sendable {
         tree = FileTreeRow.compactFolders(FileTreeRow.index(files))
         additions = files.reduce(0) { $0 + $1.additions }
         deletions = files.reduce(0) { $0 + $1.deletions }
+    }
+
+    /// Reorders an already-parsed diff into sections, lowest rank first, without parsing it
+    /// again. Inside a section, files keep the folder tree's order, and the tree gains one
+    /// header row per section.
+    func grouped(by assign: (String) -> FileGroup) -> ReviewSnapshot {
+        var position: [String: Int] = [:]
+        for row in tree where row.file != nil { position[row.path] = position.count }
+        let assigned = files.map { assign($0.filename) }
+        let order = files.indices.sorted { a, b in
+            let first = assigned[a], second = assigned[b]
+            if first.rank != second.rank { return first.rank < second.rank }
+            if first.id != second.id { return first.id < second.id }
+            return position[files[a].filename, default: a] < position[files[b].filename, default: b]
+        }
+        var rows: [FileTreeRow] = []
+        var start = 0
+        while start < order.count {
+            let group = assigned[order[start]]
+            var end = start
+            while end < order.count, assigned[order[end]] == group { end += 1 }
+            let members = order[start..<end].map { files[$0] }
+            let section = FileSection(group: group, paths: members.map(\.filename),
+                                      additions: members.reduce(0) { $0 + $1.additions },
+                                      deletions: members.reduce(0) { $0 + $1.deletions })
+            rows.append(FileTreeRow(path: section.key, name: group.title, depth: 0, file: nil, section: section))
+            rows += FileTreeRow.compactFolders(FileTreeRow.index(members)).map {
+                FileTreeRow(path: $0.path, name: $0.name, depth: $0.depth + 1, file: $0.file)
+            }
+            start = end
+        }
+        return ReviewSnapshot(reordering: self, order: order, groups: order.map { assigned[$0] }, tree: rows)
+    }
+
+    private init(reordering base: ReviewSnapshot, order: [Int], groups: [FileGroup], tree: [FileTreeRow]) {
+        files = order.map { base.files[$0] }
+        lines = order.map { base.lines[$0] }
+        columns = order.map { base.columns[$0] }
+        emphasis = order.map { base.emphasis[$0] }
+        separators = order.map { base.separators[$0] }
+        lineDigits = order.map { base.lineDigits[$0] }
+        indices = Dictionary(files.enumerated().map { ($1.filename, $0) }, uniquingKeysWith: { _, last in last })
+        self.groups = groups
+        self.tree = tree
+        additions = base.additions
+        deletions = base.deletions
+        cost = base.cost
+    }
+
+    /// The section that holds `path`, when the files are grouped.
+    func group(of path: String) -> FileGroup? {
+        guard let groups, let index = indices[path] else { return nil }
+        return groups[index]
     }
 }
 

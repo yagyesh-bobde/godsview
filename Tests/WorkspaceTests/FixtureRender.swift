@@ -72,14 +72,22 @@ import Testing
             store.review.tab = .summary
         }),
         ("discussion-compact", CGSize(width: 960, height: 640), { store in store.review.tab = .discussion }),
+        ("code-grouped-type-wide", CGSize(width: 1440, height: 900), { store in store.review.grouping = .kind }),
+        ("code-grouped-ai-wide", CGSize(width: 1440, height: 900), { store in store.review.grouping = .ai }),
+        ("code-grouped-ai-done-wide", CGSize(width: 1440, height: 900), { _ in }),
         ("code-no-sidebars-compact", CGSize(width: 960, height: 640), { store in
             store.sidebarVisible = false
             store.review.showTree = false
         }),
     ]
     for scenario in scenarios {
+        UserDefaults.standard.removeObject(forKey: FileGrouping.preferenceKey)
         let store = Workspace(client: GitHubClient(cli: FixtureCLI()))
         await store.refresh()
+        if scenario.name == "code-grouped-ai-done-wide", let item = store.items.first(where: { $0.pr.number == 482 }) {
+            store.review.grouping = .ai
+            try saveFixtureAIGroups(for: item, files: try await store.client.files(on: item, commit: nil).map(\.filename))
+        }
         store.selection = store.items.first { $0.pr.number == 482 }?.id
         let controls = WindowControls()
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: scenario.size),
@@ -110,6 +118,8 @@ import Testing
         window.orderOut(nil)
         window.close()
     }
+
+    UserDefaults.standard.removeObject(forKey: FileGrouping.preferenceKey)
 
     // The palette and the floating launcher, shown over a plain backdrop like on screen.
     let store = Workspace(client: GitHubClient(cli: FixtureCLI()))
@@ -440,4 +450,15 @@ struct FixtureCLI: CommandRunning {
         }
         return json([files])
     }()
+}
+
+/// A saved T3 answer that splits the fixture PR's files into invented feature groups.
+@MainActor private func saveFixtureAIGroups(for item: InboxItem, files: [String]) throws {
+    let half = max(1, files.count / 2)
+    let reply = AIFileGroups.Reply(groups: [
+        .init(name: "Feed impressions", risk: "high", why: "Changes when card views are counted", files: Array(files.prefix(half))),
+        .init(name: "Grid layout", risk: "medium", why: "New row sizing for card grids", files: Array(files.dropFirst(half).dropLast())),
+        .init(name: "Docs & assets", risk: "low", why: nil, files: Array(files.suffix(1))),
+    ])
+    UserDefaults.standard.set(try JSONEncoder().encode(reply), forKey: "aiFileGroups." + item.id + "/" + item.pr.diffRevision)
 }

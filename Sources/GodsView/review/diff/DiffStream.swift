@@ -605,7 +605,7 @@ struct DiffStream: NSViewRepresentable {
             let file = snapshot.files[index]
             let isCollapsed = collapsed.contains(file.filename)
             header.configure(path: file.filename, status: file.status, collapsed: isCollapsed,
-                             additions: file.additions, deletions: file.deletions)
+                             additions: file.additions, deletions: file.deletions, group: snapshot.groups?[index])
             header.fold = { review.fileFolds[file.filename] = !isCollapsed }
             header.openFile = { review.reveal(file.filename); review.mode = .source; review.singleFile = true }
             configureActions(header, path: file.filename)
@@ -1389,7 +1389,7 @@ private final class DiffHeader: NSView {
         toggle.alignment = .left
         // Folders truncate from the left so the file name itself stays visible.
         (toggle.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingHead
-        toggle.font = .systemFont(ofSize: 12, weight: .regular)
+        toggle.font = .systemFont(ofSize: CodeTheme.fileLabelSize, weight: .regular)
         toggle.contentTintColor = NSColor(Ink.dim)
         toggle.target = self
         toggle.action = #selector(toggleFile)
@@ -1460,7 +1460,7 @@ private final class DiffHeader: NSView {
                               width: min(available, toggle.intrinsicContentSize.width + 2), height: bounds.height)
     }
 
-    func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int) {
+    func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int, group: FileGroup? = nil) {
         needsLayout = true
         toggle.setAccessibilityLabel(path)
         toggle.setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
@@ -1480,6 +1480,13 @@ private final class DiffHeader: NSView {
         let title = NSMutableAttributedString(string: "   ", attributes: attributes)
         title.append(NSAttributedString(attachment: iconAttachment))
         title.append(NSAttributedString(string: "  " + path, attributes: attributes))
+        // In a grouped list, name the file's section after the path so it survives truncation.
+        if let group {
+            title.append(NSAttributedString(string: "   " + group.title, attributes: [
+                .font: NSFont.systemFont(ofSize: CodeTheme.fileActionSize, weight: .medium),
+                .foregroundColor: CodeTheme.color(group.tint),
+            ]))
+        }
         toggle.attributedTitle = title
         toggle.toolTip = (collapsed ? "Expand " : "Collapse ") + path
         toggle.setAccessibilityHelp(status.capitalized)
@@ -1532,7 +1539,7 @@ final class ChipButton: NSButton {
         return hovered && isEnabled ? CodeTheme.headerText : CodeTheme.mutedText
     }
     override var intrinsicContentSize: NSSize {
-        compact ? NSSize(width: 28, height: 24) : NSSize(width: ceil(label.size().width) + 36, height: 24)
+        compact ? NSSize(width: 30, height: 28) : NSSize(width: ceil(label.size().width) + 36, height: 28)
     }
 
     override func updateTrackingAreas() {

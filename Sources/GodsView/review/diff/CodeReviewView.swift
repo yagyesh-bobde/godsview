@@ -83,7 +83,7 @@ struct CodeReviewView<Header: View>: View {
                         .lineLimit(1)
                     if !viewed.files.isEmpty, review.commit == nil {
                         Text("\(review.files.count { viewed.files[$0.filename] == true }) / \(review.files.count) viewed")
-                            .font(.system(size: 11)).lineLimit(1)
+                            .font(.system(size: CodeTheme.fileActionSize)).lineLimit(1)
                     } else {
                         DiffStat(additions: review.snapshot?.additions ?? 0, deletions: review.snapshot?.deletions ?? 0)
                     }

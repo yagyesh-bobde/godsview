@@ -64,6 +64,13 @@ struct T3MCP {
         return T3ThreadRef(threadId: try JSONDecoder().decode(Started.self, from: result).threadId, title: question.map { String($0.prefix(64)) } ?? title)
     }
 
+    /// Starts a thread with a ready-made message and returns its ID.
+    func startThread(project: String, title: String, message: String) async throws -> String {
+        let result = try await run(["start", project, "-", "--title", title], message: message)
+        struct Started: Decodable { let threadId: String }
+        return try JSONDecoder().decode(Started.self, from: result).threadId
+    }
+
     static func prompt(_ item: InboxItem, question: String?) -> String {
         """
         \(question == nil ? "Review this pull request. Report concrete findings with paths and line numbers, then summarize remaining test gaps." : "Answer the question about this pull request.")

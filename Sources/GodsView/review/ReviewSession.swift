@@ -70,8 +70,38 @@ final class ReviewSession {
     var commit: String?
     var commits: [ReviewCommit] = []
     let cache: ReviewCache
-    init(cache: ReviewCache = ReviewCache()) { self.cache = cache }
+    init(cache: ReviewCache = ReviewCache()) {
+        self.cache = cache
+        grouping = FileGrouping(rawValue: UserDefaults.standard.string(forKey: FileGrouping.preferenceKey) ?? "") ?? .folders
+        aiGroups.onChange = { [weak self] in self?.arrange() }
+    }
     var snapshot: ReviewSnapshot?
+    /// The diff as it loaded, in folder order. `snapshot` is this, arranged by `grouping`.
+    private var source: ReviewSnapshot?
+    let aiGroups = AIFileGroups()
+    var grouping = FileGrouping.folders {
+        didSet {
+            guard grouping != oldValue else { return }
+            UserDefaults.standard.set(grouping.rawValue, forKey: FileGrouping.preferenceKey)
+            arrange()
+        }
+    }
+
+    /// Puts the loaded files in the chosen order. AI uses Type sections until T3 answers.
+    private func arrange() {
+        guard let source else { return }
+        switch grouping {
+        case .folders: snapshot = source
+        case .ai where aiGroups.phase == .done: snapshot = source.grouped(by: aiGroups.group(for:))
+        case .kind, .ai: snapshot = source.grouped { FileKind.classify($0).group }
+        }
+    }
+
+    /// Asks T3 to group the files of the loaded diff.
+    func groupWithAI(_ item: InboxItem) {
+        grouping = .ai
+        aiGroups.start(item, paths: (source ?? snapshot)?.files.map(\.filename) ?? [])
+    }
     var files: [ChangedFile] { snapshot?.files ?? [] }
     var fileFolds: [String: Bool] = [:]
     var revealRequest = 0
@@ -161,7 +191,7 @@ final class ReviewSession {
     private func recover(_ file: ChangedFile, item: InboxItem, requested: String?, client: GitHubClient) async throws {
         let scope = requested ?? item.pr.diffRevision
         let patch = try await cache.patch(file, item: item, commit: requested, client: client)
-        while !Task.isCancelled, scope == loadedScope, requested == commit, let previous = snapshot,
+        while !Task.isCancelled, scope == loadedScope, requested == commit, let previous = source ?? snapshot,
               let index = previous.indices[file.filename], previous.files[index] == file {
             let updated = await Task.detached(priority: .userInitiated) {
                 var files = previous.files
@@ -169,8 +199,9 @@ final class ReviewSession {
                 return ReviewSnapshot(files)
             }.value
             guard !Task.isCancelled, scope == loadedScope, requested == commit else { return }
-            if snapshot === previous {
-                snapshot = updated
+            if (source ?? snapshot) === previous {
+                source = updated
+                arrange()
                 await cache.remember(updated, item: item, commit: requested)
                 return
             }
@@ -183,6 +214,7 @@ final class ReviewSession {
         guard commit != id else { return }
         commit = id
         snapshot = nil
+        source = nil
         filesLoading = true
         filesError = nil
         filter = ""
@@ -223,9 +255,11 @@ final class ReviewSession {
             let loaded = try await cache.diff(item, commit: requested, client: client)
             guard !Task.isCancelled, requested == commit else { return }
             loadedScope = requested ?? item.pr.diffRevision
-            snapshot = loaded
+            source = loaded
+            aiGroups.show(item)
+            arrange()
             fileFolds = fileFolds.filter { loaded.indices[$0.key] != nil }
-            let result = loaded.files
+            let result = snapshot?.files ?? loaded.files
             if !result.contains(where: { $0.filename == path }) {
                 path = (result.first { $0.patch?.isEmpty == false } ?? result.first)?.filename
             }
@@ -244,6 +278,8 @@ struct FileTreeRow: Identifiable {
     let name: String
     let depth: Int
     let file: ChangedFile?
+    /// Set on the header row that starts a section of a grouped tree.
+    var section: FileSection? = nil
     var id: String { (file == nil ? "dir/" : "file/") + path }
 
     static func index(_ files: [ChangedFile]) -> [Self] {
