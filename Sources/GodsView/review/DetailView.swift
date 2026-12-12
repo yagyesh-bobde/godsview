@@ -101,12 +101,9 @@ struct DetailView: View {
             if review.headerCollapsed || (!scrolling && compactActivityHeader) {
                 ReviewHeader(item: item, store: store, compact: true)
             } else {
+                // In Code, the whole PR block, tabs included, scrolls away with the diff so
+                // only the diff controls stay above the code.
                 ReviewHeader(item: item, store: store, compact: false)
-                    .overlay(alignment: .bottom) {
-                        if scrolling {
-                            CompactReviewOverlay(item: item, store: store)
-                        }
-                    }
             }
             tabBar
         }.background(.black)
@@ -190,20 +187,6 @@ struct DetailView: View {
         } catch {
             if !Task.isCancelled { checksError = error.localizedDescription }
         }
-    }
-}
-
-private struct CompactReviewOverlay: View {
-    let item: InboxItem
-    let store: Workspace
-
-    var body: some View {
-        let scroll = store.review.headerScroll
-        let distance = ReviewHeader.expandedHeight - ReviewHeader.compactHeight
-        ReviewHeader(item: item, store: store, compact: true)
-            .opacity(scroll >= distance - 3 ? 1 : 0)
-            .allowsHitTesting(scroll >= distance - 3)
-            .accessibilityHidden(scroll < distance - 3)
     }
 }
 

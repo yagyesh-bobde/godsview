@@ -200,7 +200,7 @@ struct CodeReviewView<Header: View>: View {
         } else if let snapshot = review.snapshot, !snapshot.files.isEmpty, !review.singleFile, !store.focusingFile {
             let collapsed = Set(snapshot.indices.keys.filter { review.isFileCollapsed($0, viewed: viewed.files) })
             DiffStream(snapshot: snapshot, review: review, collapsed: collapsed, viewed: viewed, viewedVersion: viewed.version, reveal: review.revealRequest, fontSize: store.codeFontSize, item: item, client: store.client,
-                       options: DiffPresentation(split: split, wraps: wraps, showsWhitespace: showsWhitespace), chrome: chromeHeight, foldable: max(0, headerHeight - ReviewHeader.compactHeight - WorkspaceHeaderRow.navigation.rawValue))
+                       options: DiffPresentation(split: split, wraps: wraps, showsWhitespace: showsWhitespace), chrome: chromeHeight, foldable: headerHeight)
                 .transition(.opacity)
         } else if let file = review.selectedFile {
             FileEditor(file: file, item: item, review: review, client: store.client, fontSize: store.codeFontSize, canReturn: !store.focusingFile).id(file.sha + "/" + file.id)
