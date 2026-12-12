@@ -276,8 +276,9 @@ private struct FileEditor: View {
             Color(nsColor: CodeTheme.headerRule).frame(height: 1)
             Group {
                 if collapsed { Color.clear }
-                else if let asset = file.asset {
-                    // Binary assets preview the same way in Diff and File modes.
+                else if let asset = file.asset, asset != .vector || review.mode == .diff {
+                    // Binary assets preview the same way in Diff and File modes. An SVG
+                    // previews in Diff and shows its XML in File.
                     ScrollView {
                         AssetPreview(file: file, kind: asset, item: item, review: review, client: client, compact: false).padding(20)
                     }
@@ -301,7 +302,7 @@ private struct FileEditor: View {
         }.task(id: "\(review.mode)/\(file.sha)/\(retry)") {
             source = nil
             failure = nil
-            guard review.mode == .source, file.asset == nil else { return }
+            guard review.mode == .source, file.asset == nil || file.asset == .vector else { return }
             do {
                 let result = try await review.cache.source(file, item: item, client: client)
                 if !Task.isCancelled { source = result }

@@ -4,13 +4,15 @@ import SwiftUI
 import GitHubCore
 
 /// Binary files a PR can change, recognized by extension. GitHub sends no patch for them,
-/// so the review shows a preview card (images) or a size card (everything else).
+/// so the review shows a preview card (images) or a size card (everything else). SVGs are
+/// text, but a reviewer wants to see the drawing, so they get the image card too.
 enum AssetKind: Equatable, Sendable {
-    case image, font, audio, video, document, archive
+    case image, vector, font, audio, video, document, archive
 
     static func of(_ path: String) -> AssetKind? {
         switch (path as NSString).pathExtension.lowercased() {
         case "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "ico", "icns", "avif": .image
+        case "svg": .vector
         case "ttf", "otf", "woff", "woff2": .font
         case "mp3", "wav", "m4a", "aac", "ogg", "caf", "flac", "aif", "aiff": .audio
         case "mp4", "mov", "m4v", "webm": .video
@@ -23,7 +25,7 @@ enum AssetKind: Equatable, Sendable {
 
     var symbol: String {
         switch self {
-        case .image: "photo"
+        case .image, .vector: "photo"
         case .font: "textformat"
         case .audio: "waveform"
         case .video: "film"
@@ -32,13 +34,20 @@ enum AssetKind: Equatable, Sendable {
         }
     }
 
+    /// Whether the card draws the file, not just its size.
+    var showsImage: Bool { self == .image || self == .vector }
+
     /// Height of the card in the continuous diff: images get room for a thumbnail.
-    var rowHeight: CGFloat { self == .image ? 246 : 92 }
+    var rowHeight: CGFloat { showsImage ? 246 : 92 }
 }
 
 extension ChangedFile {
-    /// A binary asset GitHub sent without a patch.
-    var asset: AssetKind? { (patch?.isEmpty ?? true) ? AssetKind.of(filename) : nil }
+    /// A binary asset GitHub sent without a patch, or an SVG, which previews as a drawing
+    /// instead of its XML. File mode still shows an SVG's source.
+    var asset: AssetKind? {
+        let kind = AssetKind.of(filename)
+        return kind == .vector || (patch?.isEmpty ?? true) ? kind : nil
+    }
 }
 
 /// The bytes of a file before and after the change (nil when it did not exist).
@@ -58,6 +67,17 @@ final class DecodedAsset: @unchecked Sendable {
     init(_ data: Data, kind: AssetKind) {
         self.data = data
         bytes = data.count
+        if kind == .vector {
+            // AppKit draws SVG natively. Render at up to 1024 px so small icons stay sharp
+            // when the preview enlarges them.
+            let drawing = NSImage(data: data)
+            let size = drawing?.size ?? .zero
+            pixels = size.width > 0 && size.height > 0 ? size : nil
+            let longest = max(size.width, size.height, 1)
+            var rect = CGRect(x: 0, y: 0, width: size.width * 512 / longest, height: size.height * 512 / longest)
+            image = pixels == nil ? nil : drawing?.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            return
+        }
         guard kind == .image, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             pixels = nil
             image = nil
@@ -112,7 +132,7 @@ struct AssetPreview: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Loading \(kind == .image ? "preview" : "file")…").font(.system(size: 12)).foregroundStyle(Ink.dim)
+                    Text("Loading \(kind.showsImage ? "preview" : "file")…").font(.system(size: 12)).foregroundStyle(Ink.dim)
                 }
             }
         }
@@ -161,7 +181,7 @@ struct AssetPreview: View {
     private func pane(_ asset: DecodedAsset, title: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
-            if kind == .image {
+            if kind.showsImage {
                 let box = compact ? 150.0 : 420.0
                 ZStack {
                     Checkerboard()
@@ -171,7 +191,7 @@ struct AssetPreview: View {
                         let scale = min(box / max(natural.width, 1), box / max(natural.height, 1), max(1, 64 / max(natural.width, natural.height, 1)))
                         Image(decorative: image, scale: 1)
                             .resizable()
-                            .interpolation(scale > 1 ? .none : .high)
+                            .interpolation(scale > 1 && kind == .image ? .none : .high)
                             .frame(width: natural.width * scale, height: natural.height * scale)
                     } else {
                         Text("No preview").font(.system(size: 11)).foregroundStyle(Ink.faint)
@@ -182,7 +202,7 @@ struct AssetPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
             }
             HStack(spacing: 5) {
-                if kind != .image { Image(systemName: kind.symbol).foregroundStyle(Ink.faint) }
+                if !kind.showsImage { Image(systemName: kind.symbol).foregroundStyle(Ink.faint) }
                 if let pixels = asset.pixels { Text("\(Int(pixels.width)) × \(Int(pixels.height)) px").foregroundStyle(Ink.prose) }
                 if asset.pixels != nil { Text("·").foregroundStyle(Ink.faint) }
                 Text(DecodedAsset.size(asset.bytes)).foregroundStyle(Ink.prose)

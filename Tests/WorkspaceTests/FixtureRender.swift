@@ -73,6 +73,9 @@ import Testing
         }),
         ("discussion-compact", CGSize(width: 960, height: 640), { store in store.review.tab = .discussion }),
         ("code-grouped-type-wide", CGSize(width: 1440, height: 900), { store in store.review.grouping = .kind }),
+        ("code-svg-wide", CGSize(width: 1440, height: 900), { store in
+            if let file = store.review.files.first(where: { $0.filename.hasSuffix(".svg") }) { store.review.reveal(file.filename) }
+        }),
         ("code-grouped-ai-wide", CGSize(width: 1440, height: 900), { store in store.review.grouping = .ai }),
         ("code-grouped-ai-done-wide", CGSize(width: 1440, height: 900), { _ in }),
         ("code-no-sidebars-compact", CGSize(width: 960, height: 640), { store in
@@ -286,15 +289,24 @@ struct FixtureCLI: CommandRunning {
         if joined.contains("query ViewedFiles") { return Self.viewed }
         if joined.contains("query Conversation") { return Self.conversation }
         if joined.contains("/pulls/482/files") { return Self.files }
-        // The image asset: its new blob, the merge base, and the older version there.
+        // The image assets: each new blob, the merge base, and the older version there.
+        if joined.contains("/git/blobs/svg") { return Data(Self.arrow(stroke: "#7CC8FF").utf8) }
         if joined.contains("/git/blobs/") { return Self.png(size: 96, hue: 0.42) }
         if joined.contains("/compare/") { return Data(#"{"merge_base_commit":{"sha":"41d07e0"}}"#.utf8) }
+        if joined.contains("/contents/") && joined.contains(".svg") { return Data(Self.arrow(stroke: "#F1F1F1").utf8) }
         if joined.contains("/contents/") { return Self.png(size: 64, hue: 0.6) }
         if joined.contains("/files") { return Data("[[]]".utf8) }
         throw CLIError("Fixture has no response for \(arguments.prefix(4))")
     }
 
     private static func json(_ value: Any) -> Data { try! JSONSerialization.data(withJSONObject: value) }
+
+    /// A 24-point arrow icon; the PR changes its color.
+    static func arrow(stroke: String) -> String {
+        #"<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">"#
+            + #"<path d="M12 5L5 12L12 19M5 12H19" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke=""#
+            + stroke + #""/></svg>"#
+    }
 
     /// A small rounded badge image, standing in for an icon asset.
     static func png(size: Int, hue: CGFloat) -> Data {
@@ -380,6 +392,7 @@ struct FixtureCLI: CommandRunning {
         "src/feed/components/cards/GridCard.styles.ts", "src/feed/components/cards/GridCard.tsx",
         "src/feed/components/CardGridSection.tsx", "src/feed/hooks/useGridRowViews.ts",
         "src/feed/utils/renderedRows.ts", "src/feed/utils/sectionViews.ts", "src/feed/assets/grid-badge@2x.png",
+        "src/feed/assets/arrow-left.svg",
     ]
 
     static let viewed = json([["data": ["node": ["files": ["nodes": paths.enumerated().map { index, path in
@@ -442,6 +455,10 @@ struct FixtureCLI: CommandRunning {
         """
         let files: [[String: Any]] = paths.enumerated().map { index, path in
             let isDoc = path.hasSuffix(".md")
+            if path.hasSuffix(".svg") {
+                let patch = "@@ -1 +1 @@\n-" + arrow(stroke: "#F1F1F1") + "\n+" + arrow(stroke: "#7CC8FF")
+                return ["filename": path, "status": "modified", "sha": "svgblob\(index)", "additions": 1, "deletions": 1, "patch": patch]
+            }
             if path.hasSuffix(".png") {
                 return ["filename": path, "status": "modified", "sha": "blob\(index)", "additions": 0, "deletions": 0, "patch": NSNull()]
             }

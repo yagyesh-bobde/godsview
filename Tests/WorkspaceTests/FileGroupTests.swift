@@ -97,3 +97,16 @@ private func file(_ path: String) -> ChangedFile {
     #expect(AIFileGroups.parse("no json here") == nil)
     #expect(AIFileGroups.parse(#"{"groups":[]}"#) == nil)
 }
+
+@Test func svgFilesPreviewAsDrawingsInsteadOfXML() throws {
+    let svg = ##"<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 5L5 12L12 19M5 12H19" stroke-width="2" stroke="#F1F1F1"/></svg>"##
+    let file = ChangedFile(filename: "src/assets/icons/arrow.svg", previousFilename: nil, status: "added", sha: "s",
+                           additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+" + svg)
+    #expect(file.asset == .vector)
+    #expect(ReviewSnapshot([file]).lines[0].isEmpty)
+    let decoded = DecodedAsset(Data(svg.utf8), kind: .vector)
+    #expect(decoded.pixels == CGSize(width: 24, height: 24))
+    let image = try #require(decoded.image)
+    #expect(image.width >= 512)
+    #expect(DecodedAsset(Data("not svg".utf8), kind: .vector).image == nil)
+}

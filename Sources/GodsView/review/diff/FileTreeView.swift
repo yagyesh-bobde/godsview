@@ -426,7 +426,7 @@ private final class FileTreeCell: NSTableRowView {
         case "js", "mjs", "cjs": (.javascript, 0xFFD452)
         case "json", "jsonc": (.json, 0xFFA359)
         case "swift": (.swift, 0xFFA359)
-        case "png", "jpg", "jpeg", "webp", "gif", "avif", "ico": (.image, 0xFF678D)
+        case "png", "jpg", "jpeg", "webp", "gif", "avif", "ico", "svg": (.image, 0xFF678D)
         case "py": (.python, 0x68CDF2)
         case "yml", "yaml": (.yml, 0xFF6762)
         default: (.document, 0xADADB1)

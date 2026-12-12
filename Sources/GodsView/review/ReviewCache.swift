@@ -30,7 +30,8 @@ final class ReviewSnapshot: Sendable {
         var digits: [Int] = []
         lines = files.enumerated().map { i, file in
             lookup[file.filename] = i
-            let lines = file.patch.flatMap { $0.isEmpty ? nil : PatchLine.parse($0) } ?? []
+            // Assets show a preview card instead of patch lines.
+            let lines = file.asset != nil ? [] : file.patch.flatMap { $0.isEmpty ? nil : PatchLine.parse($0) } ?? []
             var largest = 0
             for line in lines {
                 largest = max(largest, line.old ?? 0, line.new ?? 0)

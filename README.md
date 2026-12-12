@@ -33,7 +33,7 @@ The window header shows the repository and current PR. Drag its background to mo
 
 The **Code** tab opens with the PR diff and, on the left, its changed-file tree. Long lines wrap to the pane, so the diff never scrolls sideways. Changed words inside a replaced line are tinted more strongly than the row, and a bar marks how many unchanged lines sit between hunks. Scroll continuously through every changed file. Click a file header to fold its patch, or use **Collapse all** and **Expand all**. Selecting a path in the tree or palette expands it and scrolls it into view. The PR header folds as you scroll down and returns at the top. Use its chevron for manual control. Use **File** to read the complete UTF-8 blob for that revision, including the previous blob for deleted files when available. For an omitted text patch, **Load diff** compares the Git blobs against the PR merge base or the selected commit’s first parent. The generated patch opens inline and is cached. GitHub limits a PR or commit file listing to 3,000 entries.
 
-Images and other binary assets (fonts, audio, video, PDFs, archives) show a card instead of a patch: images appear before and after on a transparency grid with their pixel size, and every version shows its file size and how much it changed. **Open** opens that version in its default app.
+Images and other binary assets (fonts, audio, video, PDFs, archives) show a card instead of a patch: images appear before and after on a transparency grid with their pixel size, and every version shows its file size and how much it changed. **Open** opens that version in its default app. SVGs show the drawing the same way; **View file** shows their XML.
 
 Drag either sidebar divider to resize both sidebars together.
 
