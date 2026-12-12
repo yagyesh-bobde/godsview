@@ -23,9 +23,22 @@ public enum Queue: String, Codable, CaseIterable, Sendable {
 
 public struct PullRequest: Codable, Identifiable, Sendable {
     public struct Repository: Codable, Sendable { public let nameWithOwner: String }
-    public struct Author: Codable, Sendable { public let login: String }
+    public struct Author: Codable, Sendable, Hashable {
+        public let login: String
+        public let avatarUrl: URL?
+    }
     public struct Label: Codable, Sendable { public let name: String }
     public struct Labels: Codable, Sendable { public let nodes: [Label] }
+    public struct ReviewRequests: Codable, Sendable {
+        public struct Request: Codable, Sendable {
+            public struct Reviewer: Codable, Sendable {
+                public let login: String?
+                public let name: String?
+            }
+            public let requestedReviewer: Reviewer?
+        }
+        public let nodes: [Request]
+    }
 
     public let id: String
     public let number: Int
@@ -34,6 +47,7 @@ public struct PullRequest: Codable, Identifiable, Sendable {
     public let repository: Repository
     public let author: Author?
     public let updatedAt: Date
+    public let createdAt: Date?
     public let state: String?
     public var isOpen: Bool { state == nil || state == "OPEN" }
     public var stateLabel: String {
@@ -57,6 +71,7 @@ public struct PullRequest: Codable, Identifiable, Sendable {
     public let deletions: Int
     public let changedFiles: Int
     public let labels: Labels
+    public let reviewRequests: ReviewRequests?
 }
 
 /// A pull request can be visible to several accounts with different permissions.

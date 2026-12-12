@@ -6,6 +6,21 @@ public struct PullRequestLink: Equatable, Sendable {
     public let number: Int
     public var nameWithOwner: String { owner + "/" + repository }
 
+    public init?(deepLink: URL) {
+        guard var components = URLComponents(url: deepLink, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "godsview" else { return nil }
+        components.scheme = "https"
+        guard let string = components.string else { return nil }
+        self.init(string)
+    }
+
+    public static func deepLink(for url: URL) -> URL? {
+        guard Self(url.absoluteString) != nil,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = "godsview"
+        return components.url
+    }
+
     public init?(_ input: String) {
         var string = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if string.lowercased().hasPrefix("github.com/") { string = "https://" + string }

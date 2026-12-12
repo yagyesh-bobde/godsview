@@ -22,6 +22,19 @@ import Testing
     #expect(found.map(\.depth) == [0, 1, 2])
 }
 
+@Test func hideViewedKeepsUnviewedPathsAndPrunesEmptyFolders() {
+    let index = FileTreeRow.index(["src/icons/a.png", "src/icons/b.png", "src/seen/c.png", "README.md"].map {
+        ChangedFile(filename: $0, previousFilename: nil, status: "modified", sha: "blob", additions: 1, deletions: 0, patch: nil)
+    })
+    let viewed = ["src/icons/a.png": true, "src/seen/c.png": true, "README.md": false]
+    let shown = FileTreeRow.visible(index, filter: "", collapsed: [], hiding: viewed)
+    #expect(shown.map(\.path) == ["src", "src/icons", "src/icons/b.png", "README.md"])
+    let collapsed = FileTreeRow.visible(index, filter: "", collapsed: ["src/icons"], hiding: viewed)
+    #expect(collapsed.map(\.path) == ["src", "src/icons", "README.md"])
+    let searched = FileTreeRow.visible(index, filter: ".PNG", collapsed: ["src"], hiding: viewed)
+    #expect(searched.map(\.path) == ["src", "src/icons", "src/icons/b.png"])
+}
+
 @MainActor @Test func commitNavigationKeepsTheFilePathAndDropsPreviousPatches() {
     let review = ReviewSession()
     review.commits = ["a", "b"].map { ReviewCommit(oid: $0, messageHeadline: $0) }
@@ -146,11 +159,11 @@ private actor SlowPullFiles: CommandRunning {
     #expect(PatchLine.parse("@@ -0,0 +1,26 @@")[0].hunkTitle == "Added lines 1–26")
     #expect(PatchLine.parse("@@ -1,10 +0,0 @@")[0].hunkTitle == "Removed lines 1–10")
     // Like T3 Code: no +/− column; the number is colored and the edge bar marks the change.
-    #expect(lines[1].attributed(path: "a.txt").string.hasPrefix("   8   old"))
-    #expect(lines[2].attributed(path: "a.txt").string.hasPrefix("   8   new"))
-    #expect(lines[3].attributed(path: "a.txt").string.hasPrefix("   9   same"))
+    #expect(lines[1].attributed(path: "a.txt").string.hasPrefix(" 8  old"))
+    #expect(lines[2].attributed(path: "a.txt").string.hasPrefix(" 8  new"))
+    #expect(lines[3].attributed(path: "a.txt").string.hasPrefix(" 9  same"))
     func numberColor(_ line: PatchLine) -> NSColor? {
-        line.attributed(path: "a.txt").attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+        line.attributed(path: "a.txt").attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor
     }
     #expect(numberColor(lines[1]) == CodeTheme.deletionNumber)
     #expect(numberColor(lines[2]) == CodeTheme.additionNumber)
@@ -193,14 +206,33 @@ private actor SlowPullFiles: CommandRunning {
     #expect(PRMatch.rankExact(items, query: "bump").map(\.pr.number) == [1234, 12])
 }
 
-@Test func gutterGrowsForFiveDigitLineNumbers() {
-    let lines = PatchLine.parse("@@ -12340,2 +12340,2 @@\n-old\n+new")
+@Test func gutterFitsTheLargestLineNumberInEachFile() {
+    let longPatch = "@@ -12340,2 +12340,2 @@\n-old\n+new"
+    let lines = PatchLine.parse(longPatch)
     let digits = CodeTheme.digits(for: 12341)
     #expect(digits == 5)
-    #expect(CodeTheme.digits(for: 87) == CodeTheme.numberColumns)
-    #expect(lines[2].attributed(path: "a.txt", digits: digits).string.hasPrefix("12340   new"))
-    #expect(ReviewSnapshot([ChangedFile(filename: "a.txt", previousFilename: nil, status: "modified", sha: "s",
-                                        additions: 1, deletions: 1, patch: "@@ -12340,2 +12340,2 @@\n-old\n+new")]).lineDigits == 5)
+    #expect(CodeTheme.digits(for: 87) == 2)
+    #expect(lines[2].attributed(path: "a.txt", digits: digits).string.hasPrefix("12340  new"))
+    let snapshot = ReviewSnapshot([
+        ChangedFile(filename: "a.txt", previousFilename: nil, status: "modified", sha: "s",
+                    additions: 1, deletions: 1, patch: longPatch),
+        ChangedFile(filename: "b.txt", previousFilename: nil, status: "modified", sha: "t",
+                    additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new"),
+    ])
+    #expect(snapshot.lineDigits == [5, 2])
+}
+
+@Test func compactFileTreeKeepsRealPathsForFilteringAndFolding() {
+    let snapshot = ReviewSnapshot(["docs/guide/how-to/edit.md", "src/core/init.swift", "src/main.swift"].map {
+        ChangedFile(filename: $0, previousFilename: nil, status: "added", sha: $0,
+                    additions: 1, deletions: 0, patch: nil)
+    })
+    #expect(snapshot.tree.map(\.name) == ["docs/guide/how-to", "edit.md", "src", "core", "init.swift", "main.swift"])
+    #expect(snapshot.tree.map(\.depth) == [0, 1, 0, 1, 2, 1])
+    let collapsed = FileTreeRow.visible(snapshot.tree, filter: "", collapsed: ["docs/guide/how-to"])
+    #expect(collapsed.compactMap(\.file).count == 2)
+    let filtered = FileTreeRow.visible(snapshot.tree, filter: "edit", collapsed: ["docs/guide/how-to"])
+    #expect(filtered.map(\.path) == ["docs/guide/how-to", "docs/guide/how-to/edit.md"])
 }
 
 @MainActor @Test func codeFontSizeClampsPersistsAndScalesGutter() {
@@ -256,4 +288,29 @@ private actor SlowPullFiles: CommandRunning {
     #expect(prompt.hasPrefix("Quick overview of this PR"))
     #expect(prompt.contains("one short paragraph") && prompt.contains("3–5 bullets") && prompt.contains("Avoid jargon"))
     #expect(!prompt.contains("\n"))
+}
+
+@Test func textSelectionCopiesCharactersWithoutLineNumbersAcrossRows() {
+    let selection = DiffTextSelection(anchor: DiffTextPosition(row: 8, offset: 2),
+                                      head: DiffTextPosition(row: 5, offset: 1))
+    let code = [5: "a🌿", 6: "", 8: "xyz"]
+    #expect(selection.copy(using: { code[$0] }) == "🌿\n\nxy")
+    #expect(selection.range(in: 8, length: 3) == NSRange(location: 0, length: 2))
+}
+
+@Test func splitDiffPairsEditsAndPreservesOldAndNewLineNumbers() throws {
+    let lines = PatchLine.parse("@@ -4,3 +8,4 @@\n same\n-old\n+new\n+extra\n end")
+    let projected = DiffDisplayLine.make(lines, options: DiffPresentation(split: true))
+    #expect(projected[0].spansColumns)
+    #expect(projected.map(\.old) == [0, 1, 2, nil, 5])
+    #expect(projected.map(\.new) == [0, 1, 3, 4, 5])
+    #expect(lines[1].attributed(path: "a.swift", column: .old).string.hasPrefix(" 4  "))
+    #expect(lines[1].attributed(path: "a.swift", column: .new).string.hasPrefix(" 8  "))
+    #expect(PatchLine.commentRange(lines[1...2], on: .left)?.lines == 4...5)
+}
+
+@Test func hidingWhitespaceKeepsHunksWithContentChanges() {
+    let lines = PatchLine.parse("@@ -1 +1 @@\n-old  value\n+old value\n@@ -6 +6 @@\n-old\n+new")
+    let projected = DiffDisplayLine.make(lines, options: DiffPresentation(showsWhitespace: false))
+    #expect(projected.map(\.new) == [3, 4, 5])
 }

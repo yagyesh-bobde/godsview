@@ -218,3 +218,28 @@ struct MetaChip<Content: View>: View {
                 .strokeBorder(filled ? tint.opacity(0.24) : Color.white.opacity(0.1)))
     }
 }
+
+/// Compact review controls matching the PR surface and its inline composer.
+struct ReviewButtonStyle: ButtonStyle {
+    enum Tone { case ghost, secondary, primary }
+    var tone: Tone = .ghost
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: Color = switch tone {
+        case .ghost: .white.opacity(hovered ? 0.07 : 0)
+        case .secondary: .white.opacity(hovered ? 0.09 : 0.04)
+        case .primary: Color(nsColor: CodeTheme.reviewAccent)
+        }
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .foregroundStyle(tone == .primary ? .white : (hovered ? Ink.text : Ink.dim))
+            .background(fill, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+            .onHover { hovered = $0 }
+    }
+}

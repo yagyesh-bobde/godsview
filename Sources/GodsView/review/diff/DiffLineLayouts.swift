@@ -5,6 +5,7 @@ import CoreText
 /// Code wider than the pane wraps onto more lines under the code column, never under the gutter.
 final class DiffLineLayout: @unchecked Sendable {
     let gutter: CTLine
+    let selectedGutter: CTLine
     let body: CTLine
     let bodyWidth: CGFloat
     /// Words that changed against the paired line, tinted more strongly than the row.
@@ -15,12 +16,16 @@ final class DiffLineLayout: @unchecked Sendable {
         self.emphasis = emphasis
         let split = min(gutterLength, value.length)
         let code = value.attributedSubstring(from: NSRange(location: split, length: value.length - split))
-        gutter = CTLineCreateWithAttributedString(value.attributedSubstring(from: NSRange(location: 0, length: split)))
+        let number = NSMutableAttributedString(attributedString: value.attributedSubstring(from: NSRange(location: 0, length: split)))
+        gutter = CTLineCreateWithAttributedString(number)
+        number.addAttribute(.foregroundColor, value: CodeTheme.selectedNumber, range: NSRange(location: 0, length: split))
+        selectedGutter = CTLineCreateWithAttributedString(number)
         body = CTLineCreateWithAttributedString(code)
         bodyWidth = CGFloat(CTLineGetTypographicBounds(body, nil, nil, nil))
         text = code
     }
 
+    var textLength: Int { text.length }
     var cost: Int { text.length * 24 + 256 }
 
     /// The identifier (letters, digits, `_`, `$`) at or just before a UTF-16 offset in the code.
@@ -85,12 +90,13 @@ final class DiffLineLayouts: @unchecked Sendable {
 
     private func key(_ file: Int, _ line: Int) -> NSNumber { NSNumber(value: (UInt64(file) << 32) | UInt64(line)) }
 
-    func layout(file: Int, line: Int, snapshot: ReviewSnapshot) -> DiffLineLayout {
-        let key = key(file, line)
+    func layout(file: Int, line: Int, snapshot: ReviewSnapshot, column: DiffColumn = .unified) -> DiffLineLayout {
+        let key = key(file, line * 3 + column.rawValue)
         if let cached = lines.object(forKey: key) { return cached }
-        let value = snapshot.lines[file][line].attributed(path: snapshot.files[file].filename, digits: snapshot.lineDigits,
-                                                          fontSize: fontSize, separator: snapshot.separators[file][line])
-        let shaped = DiffLineLayout(value, gutterLength: CodeTheme.gutterColumns(snapshot.lineDigits),
+        let digits = snapshot.lineDigits[file]
+        let value = snapshot.lines[file][line].attributed(path: snapshot.files[file].filename, digits: digits,
+                                                          fontSize: fontSize, separator: snapshot.separators[file][line], column: column)
+        let shaped = DiffLineLayout(value, gutterLength: CodeTheme.gutterColumns(digits),
                                     emphasis: snapshot.emphasis[file][line] ?? [])
         lines.setObject(shaped, forKey: key, cost: shaped.cost)
         return shaped
@@ -106,7 +112,7 @@ final class DiffLineLayouts: @unchecked Sendable {
         if let cached = counts.object(forKey: key), cached.width == width { return cached.count }
         let patch = snapshot.lines[file][line]
         let count: Int
-        if let shaped = lines.object(forKey: key) {
+        if let shaped = lines.object(forKey: self.key(file, line * 3)) {
             count = shaped.bodyWidth <= width ? 1 : shaped.lines(width: width).count
         } else {
             // Measure plain code: syntax colors never move a line break.

@@ -15,6 +15,7 @@ app="$stage/GodsView.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$bin_dir/GodsView" "$app/Contents/MacOS/GodsView"
 install -m 644 scripts/Info.plist "$app/Contents/Info.plist"
+install -m 644 scripts/ThirdPartyNotices.txt "$app/Contents/Resources/ThirdPartyNotices.txt"
 icon="$app/Contents/Resources/GodsView.icns"
 cached_icon=".build/dev/GodsView.icns"
 if [[ "$configuration" == debug ]]; then

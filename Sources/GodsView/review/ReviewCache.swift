@@ -16,30 +16,33 @@ final class ReviewSnapshot: Sendable {
     let emphasis: [[Int: [NSRange]]]
     /// The "N unmodified lines" label for each hunk row, keyed by line index.
     let separators: [[Int: String]]
-    /// Digits of the largest line number in any file, for one aligned gutter width.
-    let lineDigits: Int
+    /// Each file sizes its gutter using the largest line number in its patch.
+    let lineDigits: [Int]
     let cost: Int
 
     init(_ files: [ChangedFile]) {
         self.files = files
         var lookup: [String: Int] = [:]
-        var bytes = 0, largest = 0
+        var bytes = 0
+        var digits: [Int] = []
         lines = files.enumerated().map { i, file in
             lookup[file.filename] = i
             let lines = file.patch.flatMap { $0.isEmpty ? nil : PatchLine.parse($0) } ?? []
+            var largest = 0
             for line in lines {
                 largest = max(largest, line.old ?? 0, line.new ?? 0)
                 bytes += 104 + 2 * line.text.utf8.count
             }
+            digits.append(CodeTheme.digits(for: largest))
             return lines
         }
         columns = lines.map { $0.map(\.columnBound) }
         emphasis = lines.map(WordDiff.emphasis)
         separators = lines.map(PatchLine.separatorTitles)
         indices = lookup
-        lineDigits = CodeTheme.digits(for: largest)
+        lineDigits = digits
         cost = bytes + files.count * 384
-        tree = FileTreeRow.index(files)
+        tree = FileTreeRow.compactFolders(FileTreeRow.index(files))
         additions = files.reduce(0) { $0 + $1.additions }
         deletions = files.reduce(0) { $0 + $1.deletions }
     }

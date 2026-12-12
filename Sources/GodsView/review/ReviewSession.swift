@@ -73,7 +73,7 @@ final class ReviewSession {
     init(cache: ReviewCache = ReviewCache()) { self.cache = cache }
     var snapshot: ReviewSnapshot?
     var files: [ChangedFile] { snapshot?.files ?? [] }
-    var collapsedFiles: Set<String> = []
+    var fileFolds: [String: Bool] = [:]
     var revealRequest = 0
     /// A passive diff scroll only asks the file tree to move after the gesture settles.
     var treeFollowRequest = 0
@@ -91,13 +91,40 @@ final class ReviewSession {
         headerCollapsed.toggle()
     }
     var findOnOpen = false
-    func reveal(_ path: String) {
+    func reveal(_ path: String, expand: Bool = true) {
         self.path = path
-        collapsedFiles.remove(path)
+        if expand { fileFolds[path] = false }
         revealRequest += 1
     }
-    func toggleAllFiles() {
-        collapsedFiles = collapsedFiles.count == files.count ? [] : Set(files.map(\.filename))
+
+    func isFileCollapsed(_ path: String, viewed: [String: Bool]) -> Bool {
+        fileFolds[path] ?? (viewed[path] == true)
+    }
+
+    func toggleAllFiles(viewed: [String: Bool]) {
+        let collapse = !files.allSatisfy { isFileCollapsed($0.filename, viewed: viewed) }
+        fileFolds = (snapshot?.indices ?? [:]).mapValues { _ in collapse }
+    }
+
+    private var viewedAnchor: (scope: String, path: String)?
+
+    func toggleViewed(_ path: String, item: InboxItem, client: GitHubClient, extend: Bool = false) {
+        guard let viewed = cache.viewed(on: item).files[path] else { return }
+        let scope = item.id + "/" + (commit ?? item.pr.diffRevision)
+        var paths = [path]
+        if extend, let snapshot, let viewedAnchor, viewedAnchor.scope == scope,
+           let start = snapshot.indices[viewedAnchor.path], let end = snapshot.indices[path] {
+            paths = snapshot.files[min(start, end)...max(start, end)].map(\.filename)
+        }
+        viewedAnchor = (scope, path)
+        setViewed(!viewed, paths: paths, item: item, client: client)
+    }
+
+    func setViewed(_ viewed: Bool, paths: [String], item: InboxItem, client: GitHubClient) {
+        let changed = cache.viewed(on: item).set(viewed, paths: paths, item: item, client: client)
+        if viewed {
+            for path in changed where fileFolds[path] == false { fileFolds.removeValue(forKey: path) }
+        }
     }
 
     var path: String?
@@ -197,7 +224,7 @@ final class ReviewSession {
             guard !Task.isCancelled, requested == commit else { return }
             loadedScope = requested ?? item.pr.diffRevision
             snapshot = loaded
-            collapsedFiles.formIntersection(loaded.indices.keys)
+            fileFolds = fileFolds.filter { loaded.indices[$0.key] != nil }
             let result = loaded.files
             if !result.contains(where: { $0.filename == path }) {
                 path = (result.first { $0.patch?.isEmpty == false } ?? result.first)?.filename
@@ -247,24 +274,53 @@ struct FileTreeRow: Identifiable {
 }
 
 extension FileTreeRow {
-    static func visible(_ index: [Self], filter: String, collapsed: Set<String>) -> [Self] {
-        if filter.isEmpty && collapsed.isEmpty { return index }
+    /// A folder whose only child is another folder shares a row with that child.
+    static func compactFolders(_ rows: [Self]) -> [Self] {
+        let childCounts = rows.reduce(into: [String: Int]()) { counts, row in
+            if let slash = row.path.lastIndex(of: "/") {
+                counts[String(row.path[..<slash]), default: 0] += 1
+            }
+        }
+        var compacted: [Self] = []
+        var hiddenDepths: [Int] = []
+        var index = 0
+        while index < rows.count {
+            var row = rows[index]
+            while let depth = hiddenDepths.last, depth >= row.depth { hiddenDepths.removeLast() }
+            var name = row.name
+            while row.file == nil, childCounts[row.path] == 1, index + 1 < rows.count, rows[index + 1].file == nil {
+                hiddenDepths.append(row.depth)
+                index += 1
+                row = rows[index]
+                name += "/" + row.name
+            }
+            compacted.append(Self(path: row.path, name: name, depth: row.depth - hiddenDepths.count, file: row.file))
+            index += 1
+        }
+        return compacted
+    }
+
+    static func visible(_ index: [Self], filter: String, collapsed: Set<String>, hiding viewed: [String: Bool] = [:]) -> [Self] {
+        let matching = filter.isEmpty && viewed.isEmpty ? index : matchingRows(index, filter: filter, hiding: viewed)
+        guard filter.isEmpty, !collapsed.isEmpty else { return matching }
+        var hiddenDepth: Int?
+        return matching.filter { row in
+            if let hiddenDepth, row.depth > hiddenDepth { return false }
+            hiddenDepth = row.file == nil && collapsed.contains(row.path) ? row.depth : nil
+            return true
+        }
+    }
+
+    private static func matchingRows(_ index: [Self], filter: String, hiding viewed: [String: Bool]) -> [Self] {
         var result: [Self] = []
         var parents: [Self] = []
-        var hiddenDepth: Int?
         var emitted = Set<String>()
         for row in index {
-            if filter.isEmpty {
-                if let hiddenDepth, row.depth > hiddenDepth { continue }
-                hiddenDepth = row.file == nil && collapsed.contains(row.path) ? row.depth : nil
+            while let parent = parents.last, parent.depth >= row.depth { parents.removeLast() }
+            if row.file == nil { parents.append(row) }
+            else if viewed[row.path] != true && (filter.isEmpty || row.path.localizedCaseInsensitiveContains(filter)) {
+                for parent in parents where emitted.insert(parent.path).inserted { result.append(parent) }
                 result.append(row)
-            } else {
-                while let parent = parents.last, parent.depth >= row.depth { parents.removeLast() }
-                if row.file == nil { parents.append(row) }
-                else if row.path.localizedCaseInsensitiveContains(filter) {
-                    for parent in parents where emitted.insert(parent.path).inserted { result.append(parent) }
-                    result.append(row)
-                }
             }
         }
         return result

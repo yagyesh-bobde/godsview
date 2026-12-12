@@ -58,7 +58,7 @@ public struct GitHubClient: Sendable {
         let query = """
         query Conversation($id: ID!) {
           node(id: $id) { ... on PullRequest {
-            comments(last: 20) { nodes { id author { login } createdAt body bodyText } }
+            comments(last: 20) { nodes { id author { login avatarUrl } createdAt body bodyText } }
           } }
         }
         """
@@ -129,8 +129,9 @@ public struct GitHubClient: Sendable {
     }
 
     private static let prFields = """
-        id number title url updatedAt state isDraft reviewDecision headRefName baseRefName headRefOid baseRefOid
-        body bodyText additions deletions changedFiles author { login } repository { nameWithOwner }
+        id number title url updatedAt createdAt state isDraft reviewDecision headRefName baseRefName headRefOid baseRefOid
+        reviewRequests(first: 15) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
+        body bodyText additions deletions changedFiles author { login avatarUrl } repository { nameWithOwner }
         labels(first: 8) { nodes { name } }
         """
 

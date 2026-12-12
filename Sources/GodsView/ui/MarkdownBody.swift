@@ -376,12 +376,11 @@ private struct MarkdownBlockView: View {
     }
 }
 
-/// A bordered grid with a header row, like GitHub's tables. Cells wrap instead of scrolling.
+/// Flat review tables with quiet row separators. Cells wrap with the pane.
 private struct MarkdownTableView: View {
     let table: MarkdownTable
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
                 let header = index < table.headerRows
@@ -394,20 +393,13 @@ private struct MarkdownTableView: View {
                             .multilineTextAlignment(alignment == .trailing ? .trailing : (alignment == .center ? .center : .leading))
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .padding(.trailing, 12).padding(.vertical, 8)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
-                            .background(header ? Color.white.opacity(0.045) : (index % 2 == 0 ? Color.white.opacity(0.018) : .clear))
-                            .overlay(alignment: .leading) {
-                                if column > 0 { Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1) }
-                            }
                     }
                 }
-                if index < table.rows.count - 1 {
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
-                }
+                Rectangle().fill(Color(nsColor: CodeTheme.headerRule)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
             }
         }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(Color.white.opacity(0.1)) }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

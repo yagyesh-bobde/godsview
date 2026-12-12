@@ -1,37 +1,59 @@
 import AppKit
+import GitHubCore
 import SwiftUI
 
 struct FileTreeView: View {
     @Bindable var review: ReviewSession
     let viewed: ViewedFiles
+    let item: InboxItem
+    let client: GitHubClient
     let openSearch: () -> Void
     let width: CGFloat
+    @AppStorage("hideViewedFiles") private var hideViewed = false
     @State private var collapsed = Set<String>()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
-                Text("Changed files").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text("Files").font(.system(size: CodeTheme.fileLabelSize, weight: .medium))
+                    .foregroundStyle(Color(nsColor: CodeTheme.headerText))
                 Spacer()
-                toolIcon(collapsed.isEmpty ? "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left" : "arrow.up.left.and.arrow.down.right",
-                         collapsed.isEmpty ? "Collapse folders" : "Expand folders") {
+                if let count = review.snapshot?.files.count {
+                    Text("\(count)").font(.custom("Menlo", size: CodeTheme.fileActionSize))
+                        .foregroundStyle(Color(nsColor: CodeTheme.mutedText))
+                }
+                diffToolIcon(collapsed.isEmpty ? .collapse : .expand,
+                             collapsed.isEmpty ? "Collapse folders" : "Expand folders", size: 24) {
                     if collapsed.isEmpty { collapsed = Set((review.snapshot?.tree ?? []).filter { $0.file == nil }.map(\.path)) }
                     else { collapsed.removeAll() }
                 }
-                toolIcon("magnifyingglass", "Quick open file (⌘P)", action: openSearch)
-            }.padding(.leading, 14).padding(.trailing, 8).frame(height: 38)
-            FieldChrome {
+                diffToolIcon(.search, "Quick open file (⌘P)", size: 24, action: openSearch)
+            }.padding(.leading, 12).padding(.trailing, 6).frame(height: 32)
+            HStack(spacing: 6) {
+                DiffIcon.filter.label(size: 12).foregroundStyle(Color(nsColor: CodeTheme.mutedText))
                 TextField("Filter files…", text: $review.filter).textFieldStyle(.plain).accessibilityLabel("Filter file paths")
-            }.padding(.horizontal, 10).padding(.bottom, 8)
-            WorkspaceRule()
+            }
+            .font(.system(size: CodeTheme.fileLabelSize))
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 8).padding(.bottom, 6)
+            Toggle("Hide viewed files", isOn: $hideViewed)
+                .toggleStyle(.checkbox).controlSize(.small)
+                .font(.system(size: CodeTheme.fileActionSize))
+                .foregroundStyle(Color(nsColor: CodeTheme.mutedText))
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            Color(nsColor: CodeTheme.headerRule).frame(height: 1)
             FileTreeList(snapshot: review.snapshot, filter: review.filter, collapsed: collapsed,
                          path: review.path, reveal: review.revealRequest, follow: review.treeFollowRequest,
-                         viewed: viewed.files, narrow: width < 240) { row in
+                         viewed: viewed.files, pending: viewed.pending, hideViewed: hideViewed, narrow: width < 240) { row in
                 if row.file != nil { review.reveal(row.path) }
                 else if !collapsed.insert(row.path).inserted { collapsed.remove(row.path) }
+            } markViewed: { paths in
+                review.setViewed(true, paths: paths, item: item, client: client)
             }
         }
-        .background(Ink.rail)
+        .background(.black)
         .onChange(of: review.revealRequest) {
             guard let path = review.path else { return }
             collapsed = collapsed.filter { !path.hasPrefix($0 + "/") }
@@ -48,8 +70,11 @@ private struct FileTreeList: NSViewRepresentable {
     let reveal: Int
     let follow: Int
     let viewed: [String: Bool]
+    let pending: Set<String>
+    let hideViewed: Bool
     let narrow: Bool
     let activate: (FileTreeRow) -> Void
+    let markViewed: ([String]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -61,7 +86,7 @@ private struct FileTreeList: NSViewRepresentable {
         table.addTableColumn(column)
         table.headerView = nil
         table.style = .plain
-        table.rowHeight = narrow ? 25 : 27
+        table.rowHeight = 24
         table.intercellSpacing = .zero
         table.backgroundColor = .clear
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -71,9 +96,10 @@ private struct FileTreeList: NSViewRepresentable {
         table.target = context.coordinator
         table.action = #selector(Coordinator.click(_:))
         table.activateRow = { [weak coordinator = context.coordinator] in coordinator?.activate($0) }
+        table.folderMenu = { [weak coordinator = context.coordinator] in coordinator?.folderMenu(at: $0) }
 
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
         scroll.documentView = table
@@ -95,15 +121,21 @@ private struct FileTreeList: NSViewRepresentable {
             let previous = state
             state = next
             let replaced = previous?.snapshot !== next.snapshot
-            if previous == nil || replaced || previous?.filter != next.filter || previous?.collapsed != next.collapsed {
-                rows = FileTreeRow.visible(next.snapshot?.tree ?? [], filter: next.filter, collapsed: next.collapsed)
+            let viewedChanged = previous?.viewed != next.viewed
+            if previous == nil || replaced || previous?.filter != next.filter || previous?.collapsed != next.collapsed ||
+                previous?.hideViewed != next.hideViewed || (next.hideViewed && viewedChanged) {
+                rows = FileTreeRow.visible(next.snapshot?.tree ?? [], filter: next.filter, collapsed: next.collapsed,
+                                           hiding: next.hideViewed ? next.viewed : [:])
                 fileRows.removeAll(keepingCapacity: true)
                 for (index, row) in rows.enumerated() where row.file != nil { fileRows[row.path] = index }
-                scroll.emptyMessage.isHidden = !rows.isEmpty || next.filter.isEmpty
+                scroll.emptyMessage.stringValue = next.hideViewed
+                    ? (next.filter.isEmpty ? "All files viewed" : "No matching unviewed files")
+                    : "No matching paths"
+                scroll.emptyMessage.isHidden = !rows.isEmpty || (next.filter.isEmpty &&
+                    (!next.hideViewed || next.snapshot?.tree.isEmpty != false))
                 table.reloadData()
             }
-            if let previous, previous.narrow != next.narrow { table.rowHeight = next.narrow ? 25 : 27 }
-            if previous?.viewed != next.viewed || previous?.narrow != next.narrow {
+            if viewedChanged || previous?.narrow != next.narrow {
                 table.enumerateAvailableRowViews { view, row in
                     if let view = view as? FileTreeCell, rows.indices.contains(row) { configure(view, row: row) }
                 }
@@ -158,6 +190,25 @@ private struct FileTreeList: NSViewRepresentable {
             guard rows.indices.contains(row) else { return }
             state?.activate(rows[row])
         }
+
+        func folderMenu(at index: Int) -> NSMenu? {
+            guard let state, rows.indices.contains(index), rows[index].file == nil else { return nil }
+            let prefix = rows[index].path + "/"
+            // Use the PR's viewed paths so the action includes descendants hidden by the tree filters.
+            let paths = state.viewed.keys.filter { $0.hasPrefix(prefix) }
+            let unviewed = paths.filter { state.viewed[$0] == false }.sorted()
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            let mark = menu.addItem(withTitle: "Mark Folder as Viewed", action: #selector(markFolderViewed(_:)), keyEquivalent: "")
+            mark.target = self
+            mark.representedObject = unviewed
+            mark.isEnabled = !unviewed.isEmpty && state.pending.isDisjoint(with: paths)
+            return menu
+        }
+
+        @objc private func markFolderViewed(_ sender: NSMenuItem) {
+            if let paths = sender.representedObject as? [String] { state?.markViewed(paths) }
+        }
     }
 }
 
@@ -194,6 +245,7 @@ private final class FileTreeScrollView: NSScrollView {
 
 private final class FileTreeTable: NSTableView {
     var activateRow: ((Int) -> Void)?
+    var folderMenu: ((Int) -> NSMenu?)?
     private var hoverArea: NSTrackingArea?
     private(set) var hoveredRow = -1 {
         didSet {
@@ -203,6 +255,10 @@ private final class FileTreeTable: NSTableView {
                 }
             }
         }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        folderMenu?(row(at: convert(event.locationInWindow, from: nil))) ?? super.menu(for: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -242,14 +298,6 @@ private final class FileTreeTable: NSTableView {
 }
 
 private final class FileTreeCell: NSTableRowView {
-    private struct Symbol: Hashable {
-        let name: String
-        let size: CGFloat
-        let colors: [NSColor]
-    }
-
-    private static var symbols: [Symbol: NSImage] = [:]
-    private static let faint = NSColor(Ink.faint)
     override var needsUpdateConstraints: Bool { get { false } set {} }
     var activate: (() -> Void)?
     private var row: FileTreeRow?
@@ -289,51 +337,58 @@ private final class FileTreeCell: NSTableRowView {
         let table = superview as? FileTreeTable
         let hovered = table.map { $0.row(for: self) == $0.hoveredRow } ?? false
         let focused = isSelected && window?.firstResponder === table
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 5.5, dy: 0.5), xRadius: 7, yRadius: 7)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6)
         if current {
-            NSColor(Ink.selection).setFill()
+            CodeTheme.color(0x1F1F1F).setFill()
             shape.fill()
-            NSColor(white: 1, alpha: 0.08).setStroke()
-            shape.stroke()
         } else if hovered || focused {
             NSColor(white: 1, alpha: focused ? 0.09 : 0.04).setFill()
             shape.fill()
         }
 
-        let leading = 9 + CGFloat(row.depth) * (narrow ? 9 : 14)
+        let leading = 9 + CGFloat(row.depth) * (narrow ? 11 : 16)
         if let file = row.file {
-            let color = seen ? NSColor(Ink.green) : (current ? NSColor(Ink.dim) : Self.faint)
-            drawIcon(seen ? "checkmark.circle.fill" : "doc.text", x: leading, width: 13, size: 11,
-                     colors: seen ? [NSColor(Ink.detail), color] : [color])
-            // Like T3 Code, a file name takes its change color; viewed files step back.
+            let (icon, color) = seen ? (DiffIcon.check, UInt32(0x07C480)) : fileIcon(for: row.name)
+            drawIcon(icon, x: leading + 12, size: 16, ink: color)
             let (letter, tint) = switch file.status {
             case "added": ("A", CodeTheme.treeAdded)
             case "removed": ("D", CodeTheme.treeRemoved)
             case "renamed": ("R", CodeTheme.treeRenamed)
             default: ("M", CodeTheme.treeModified)
             }
-            let textColor = seen ? NSColor(Ink.dim) : (current || hovered ? tint.highlight(withLevel: 0.25) ?? tint : tint)
-            let font = NSFont.systemFont(ofSize: narrow ? 11.5 : 12, weight: current ? .medium : .regular)
-            drawText(row.name, x: leading + 18, width: bounds.width - leading - 42, font: font, color: textColor, truncation: .byTruncatingMiddle)
-            drawText(letter, x: bounds.width - 20, width: 10, font: .monospacedSystemFont(ofSize: 10, weight: .semibold),
+            drawText(row.name, x: leading + 32, width: bounds.width - leading - 55,
+                     font: .systemFont(ofSize: CodeTheme.fileLabelSize),
+                     color: seen ? CodeTheme.mutedText : tint, truncation: .byTruncatingMiddle)
+            drawText(letter, x: bounds.width - 20, width: 10, font: CodeTheme.font(size: CodeTheme.fileActionSize),
                      color: tint, truncation: .byClipping)
         } else {
-            drawIcon(collapsed ? "chevron.right" : "chevron.down", x: leading, width: 9, size: 8, colors: [Self.faint])
-            drawIcon("folder", x: leading + 14, width: 13, size: 11, colors: [Self.faint])
-            drawText(row.name, x: leading + 32, width: bounds.width - leading - 43, font: .systemFont(ofSize: 12, weight: .medium),
-                     color: NSColor(hovered ? Ink.prose : Ink.dim), truncation: .byTruncatingTail)
+            drawIcon(collapsed ? .right : .down, x: leading, size: 16, ink: 0xA1A1A1)
+            drawText(row.name, x: leading + 20, width: bounds.width - leading - 44,
+                     font: .systemFont(ofSize: CodeTheme.fileLabelSize),
+                     color: CodeTheme.headerText, truncation: .byTruncatingTail)
+            CodeTheme.treeModified.withAlphaComponent(0.45).setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.width - 18, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
         }
     }
 
-    private func drawIcon(_ name: String, x: CGFloat, width: CGFloat, size: CGFloat, colors: [NSColor]) {
-        let symbol = Symbol(name: name, size: size, colors: colors)
-        if Self.symbols[symbol] == nil {
-            Self.symbols[symbol] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: size, weight: .medium).applying(.init(paletteColors: colors)))
+    private func fileIcon(for name: String) -> (DiffIcon, UInt32) {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "md", "markdown", "mdx": (.markdown, 0x5ECC71)
+        case "ts", "mts", "cts": (.typescript, 0x69B1FF)
+        case "tsx", "jsx": (.react, 0x68CDF2)
+        case "js", "mjs", "cjs": (.javascript, 0xFFD452)
+        case "json", "jsonc": (.json, 0xFFA359)
+        case "swift": (.swift, 0xFFA359)
+        case "png", "jpg", "jpeg", "webp", "gif", "avif", "ico": (.image, 0xFF678D)
+        case "py": (.python, 0x68CDF2)
+        case "yml", "yaml": (.yml, 0xFF6762)
+        default: (.document, 0xADADB1)
         }
-        guard let icon = Self.symbols[symbol] else { return }
-        icon.draw(in: NSRect(x: (x + (width - icon.size.width) / 2).rounded(), y: ((bounds.height - icon.size.height) / 2).rounded(),
-                             width: icon.size.width, height: icon.size.height),
+    }
+
+    private func drawIcon(_ icon: DiffIcon, x: CGFloat, size: CGFloat, ink: UInt32) {
+        icon.image(size: size, ink: ink)
+            .draw(in: NSRect(x: x, y: (bounds.height - size) / 2, width: size, height: size),
                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 

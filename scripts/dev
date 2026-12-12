@@ -11,7 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ("Package.swift", "Package.resolved", "scripts/build-app.sh",
-          "scripts/Info.plist", "scripts/make-icon.swift")
+          "scripts/Info.plist", "scripts/make-icon.swift", "scripts/ThirdPartyNotices.txt")
 
 
 def snapshot():

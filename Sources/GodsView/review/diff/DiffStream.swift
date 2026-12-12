@@ -9,8 +9,13 @@ import GitHubCore
 struct DiffRows {
     let starts: [Int]
     let count: Int
+    private let projected: [[DiffDisplayLine]]?
 
-    init(_ snapshot: ReviewSnapshot, collapsed: Set<String>) {
+    init(_ snapshot: ReviewSnapshot, collapsed: Set<String>, options: DiffPresentation = DiffPresentation()) {
+        let projection = options.split || !options.showsWhitespace
+            ? snapshot.lines.map { DiffDisplayLine.make($0, options: options) }
+            : nil
+        projected = projection
         var total = 0
         let last = snapshot.files.count - 1
         starts = snapshot.files.indices.map { index in
@@ -18,12 +23,23 @@ struct DiffRows {
             total += 1
             // Collapsed headers stack directly; their divider separates them.
             if !collapsed.contains(snapshot.files[index].filename) {
-                total += max(1, snapshot.lines[index].count)
+                total += max(1, projection?[index].count ?? snapshot.lines[index].count)
                 if index < last { total += 1 }
             }
             return start
         }
         count = total
+    }
+
+    func line(file: Int, offset: Int, snapshot: ReviewSnapshot) -> DiffDisplayLine? {
+        if let projected {
+            return projected[file].indices.contains(offset) ? projected[file][offset] : nil
+        }
+        return snapshot.lines[file].indices.contains(offset) ? DiffDisplayLine(offset) : nil
+    }
+
+    func lineCount(file: Int, snapshot: ReviewSnapshot) -> Int {
+        projected?[file].count ?? snapshot.lines[file].count
     }
 
     /// The blank spacer row that ends an expanded file, before the next file's header.
@@ -53,6 +69,7 @@ struct DiffStream: NSViewRepresentable {
     let fontSize: CGFloat
     let item: InboxItem
     let client: GitHubClient
+    var options = DiffPresentation()
     /// Height of the PR header and diff controls drawn over the top of the diff. The diff
     /// scrolls underneath them, so the window never re-lays out while reading.
     var chrome: CGFloat = 0
@@ -66,9 +83,8 @@ struct DiffStream: NSViewRepresentable {
         scroll.drawsBackground = true
         scroll.backgroundColor = CodeTheme.background
         scroll.hasVerticalScroller = true
-        // Long lines wrap, so the diff never scrolls sideways.
-        scroll.hasHorizontalScroller = false
-        scroll.horizontalScrollElasticity = .none
+        scroll.hasHorizontalScroller = !options.wraps && !options.split
+        scroll.horizontalScrollElasticity = scroll.hasHorizontalScroller ? .automatic : .none
         let table = DiffTable()
         let column = NSTableColumn(identifier: .init("patch"))
         column.resizingMask = []
@@ -94,7 +110,12 @@ struct DiffStream: NSViewRepresentable {
         context.coordinator.client = client
         context.coordinator.viewed = viewed
         context.coordinator.setChrome(chrome, foldable: foldable)
-        context.coordinator.update(snapshot, review: review, collapsed: collapsed, reveal: reveal, fontSize: fontSize)
+        let hasHorizontalScroller = !options.wraps && !options.split
+        if scroll.hasHorizontalScroller != hasHorizontalScroller {
+            scroll.hasHorizontalScroller = hasHorizontalScroller
+            scroll.horizontalScrollElasticity = hasHorizontalScroller ? .automatic : .none
+        }
+        context.coordinator.update(snapshot, review: review, collapsed: collapsed, reveal: reveal, fontSize: fontSize, options: options)
         context.coordinator.updateHeaders(version: viewedVersion)
     }
 
@@ -116,7 +137,9 @@ struct DiffStream: NSViewRepresentable {
         private var layouts = DiffLineLayouts()
         private var fontSize: CGFloat = CodeTheme.defaultFontSize
         /// How wide code may be before it wraps; 0 until the pane has a real width.
-        private var wrapWidth: CGFloat = 0
+        private var paneWidth: CGFloat = 0
+        private var options = DiffPresentation()
+        private var nowrapWidth: CGFloat = 0
         private var prefetch: Task<Void, Never>?
         private var preparedBlock: Int?
         private var viewportUpdate: Task<Void, Never>?
@@ -124,6 +147,7 @@ struct DiffStream: NSViewRepresentable {
         private var lastVerticalScroll: ContinuousClock.Instant?
         private var lastTop: CGFloat?
         private var pinnedFile: Int?
+        private var editor: (row: Int, draft: InlineReviewDraft)?
         private var chrome: CGFloat = 0
         private var foldable: CGFloat = 0
 
@@ -152,10 +176,17 @@ struct DiffStream: NSViewRepresentable {
         fileprivate func attach(_ table: DiffTable, scroll: DiffScrollView) {
             self.table = table
             self.scroll = scroll
-            table.copyRows = { [weak self] rows in rows.compactMap { self?.plainText($0) }.joined(separator: "\n") }
-            table.commentTarget = { [weak self] selection in self?.commentTarget(selection) }
-            table.compose = { [weak self] target in self?.review?.fileComment = target }
-            table.askT3 = { [weak self] selection in self?.askQuestion(selection) }
+            table.copyRows = { [weak self] rows, column in rows.compactMap { self?.patchLine(at: $0, column: column)?.text }.joined(separator: "\n") }
+            table.commentTarget = { [weak self] selection, column in self?.commentTarget(selection, column: column) }
+            table.compose = { [weak self] selection, column in self?.openEditor(selection, column: column) }
+            table.cancelEditor = { [weak self] in
+                guard let self, let editor, !editor.draft.posting else { return false }
+                closeEditor()
+                return true
+            }
+            table.codeForRow = { [weak self] row, column in self?.patchLine(at: row, column: column)?.code }
+            table.gutterRange = { [weak self] first, last, column in self?.gutterRange(first: first, last: last, column: column) }
+            table.askT3 = { [weak self] selection, column in self?.askQuestion(selection, column: column) }
             table.askQuestion = { [weak self] text in self?.review?.askAbout(text) }
             table.findReferences = { [weak self] name in
                 guard let self, let item, let client else { return }
@@ -172,8 +203,7 @@ struct DiffStream: NSViewRepresentable {
             observers.append(NotificationCenter.default.addObserver(forName: .commentOnSelectedLines, object: nil, queue: .main) { [weak self, weak table] _ in
                 MainActor.assumeIsolated {
                     guard let self, let table, table.window?.attachedSheet == nil,
-                          let target = self.commentTarget(table.selectedRowIndexes) else { NSSound.beep(); return }
-                    self.review?.fileComment = target
+                          self.openEditor(table.reviewSelection, column: table.reviewColumn) else { NSSound.beep(); return }
                 }
             })
             observers.append(NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
@@ -191,12 +221,18 @@ struct DiffStream: NSViewRepresentable {
             observers.removeAll()
         }
 
-        func update(_ next: ReviewSnapshot, review: ReviewSession, collapsed: Set<String>, reveal: Int, fontSize: CGFloat) {
+        func update(_ next: ReviewSnapshot, review: ReviewSession, collapsed: Set<String>, reveal: Int, fontSize: CGFloat,
+                    options: DiffPresentation) {
             guard let table, let scroll else { return }
             self.review = review
             let replaced = snapshot !== next
             let resizedText = self.fontSize != fontSize
-            if replaced || self.collapsed != collapsed || resizedText {
+            let changedOptions = self.options != options
+            if replaced || self.collapsed != collapsed || resizedText || changedOptions {
+                if replaced || self.collapsed != collapsed || changedOptions {
+                    closeEditor()
+                    table.clearSelection()
+                }
                 let previousRow = table.rows(in: scroll.documentVisibleRect).location
                 let previous = rows?.location(previousRow)
                 let anchor = previous.flatMap { snapshot?.files[$0.file].filename }
@@ -206,7 +242,16 @@ struct DiffStream: NSViewRepresentable {
                 if replaced || resizedText { layouts = DiffLineLayouts(fontSize: fontSize) }
                 snapshot = next
                 self.collapsed = collapsed
-                rows = DiffRows(next, collapsed: collapsed)
+                self.options = options
+                if changedOptions { table.selectionColumn = options.split ? .new : .unified }
+                rows = DiffRows(next, collapsed: collapsed, options: options)
+                if options.wraps {
+                    nowrapWidth = 0
+                } else {
+                    let columns = zip(next.columns, next.lineDigits).map { columns, digits in (columns.max() ?? 0) + digits }
+                    let width = CGFloat(columns.max() ?? 0) * CodeTheme.advance(for: fontSize) + 64
+                    nowrapWidth = ceil(width)
+                }
                 pinnedFile = nil
                 sizeColumn(reloading: true)
                 table.reloadData()
@@ -335,14 +380,16 @@ struct DiffStream: NSViewRepresentable {
         /// The column always matches the pane; code wider than that wraps. When the width
         /// changes, only rows whose code might wrap at the old or new width are re-measured.
         private func sizeColumn(reloading: Bool = false) {
-            guard let table, let column = table.tableColumns.first, let scroll, let snapshot else { return }
-            let width = scroll.contentSize.width
+            guard let table, let column = table.tableColumns.first, let scroll, snapshot != nil else { return }
+            let viewportWidth = scroll.contentSize.width
+            let width = options.split ? viewportWidth : max(viewportWidth, nowrapWidth)
             if abs(column.width - width) > 0.5 { column.width = width }
+            scroll.setSplitHorizontalContentWidth(options.split && !options.wraps ? nowrapWidth : 0)
             // Before the first layout the pane has no real width; wrapping to it would be wasted work.
-            let wrap = width < 120 ? 0 : CodeTheme.wrapWidth(rowWidth: width, digits: snapshot.lineDigits, fontSize: fontSize)
-            let previous = wrapWidth
-            wrapWidth = wrap
-            if !reloading && previous != wrap { noteWrappedHeights(from: previous, to: wrap) }
+            let next = options.wraps && viewportWidth >= 120 ? (options.split ? width / 2 : width) : 0
+            let previous = paneWidth
+            paneWidth = next
+            if !reloading && previous != next { noteWrappedHeights(from: previous, to: next) }
             refreshHeaderSlices()
             updatePinnedHeader()
         }
@@ -351,11 +398,15 @@ struct DiffStream: NSViewRepresentable {
             guard let table, let snapshot, let rows, rows.count == table.numberOfRows else { return }
             // A line can change height only if it may be wider than the narrower of the two widths.
             let narrower = old == 0 || new == 0 ? max(old, new) : min(old, new)
-            let limit = narrower / CodeTheme.advance(for: fontSize)
             var changed = IndexSet()
             for (file, start) in rows.starts.enumerated() where !collapsed.contains(snapshot.files[file].filename) {
-                for (line, bound) in snapshot.columns[file].enumerated() where CGFloat(bound) > limit {
-                    changed.insert(start + 1 + line)
+                let width = CodeTheme.wrapWidth(rowWidth: narrower, digits: snapshot.lineDigits[file], fontSize: fontSize)
+                let limit = width / CodeTheme.advance(for: fontSize)
+                for line in 0..<rows.lineCount(file: file, snapshot: snapshot) {
+                    guard let display = rows.line(file: file, offset: line, snapshot: snapshot) else { continue }
+                    let bound = max(display.old.map { snapshot.columns[file][$0] } ?? 0,
+                                    display.new.map { snapshot.columns[file][$0] } ?? 0)
+                    if CGFloat(bound) > limit { changed.insert(start + 1 + line) }
                 }
             }
             guard !changed.isEmpty else { return }
@@ -375,19 +426,28 @@ struct DiffStream: NSViewRepresentable {
             if rows.isGap(row) { return CodeTheme.fileGapHeight }
             // File headers, and the row of a file whose patch GitHub left out: an asset
             // preview card, or the recovery row for text.
-            guard snapshot.lines[loc.file].indices.contains(loc.line) else {
+            guard let display = rows.line(file: loc.file, offset: loc.line, snapshot: snapshot),
+                  let index = display.index(in: .unified) else {
                 if loc.line >= 0, let asset = snapshot.files[loc.file].asset { return asset.rowHeight }
                 return CodeTheme.fileHeaderHeight
             }
-            if snapshot.lines[loc.file][loc.line].kind == .hunk { return CodeTheme.separatorHeight(fontSize: fontSize) }
-            let lines = wrapWidth > 0 ? layouts.lineCount(file: loc.file, line: loc.line, snapshot: snapshot, width: wrapWidth) : 1
-            return CodeTheme.diffRowHeight(lines: lines, fontSize: fontSize)
+            if snapshot.lines[loc.file][index].kind == .hunk { return CodeTheme.separatorHeight(fontSize: fontSize) }
+            let width = CodeTheme.wrapWidth(rowWidth: paneWidth, digits: snapshot.lineDigits[loc.file], fontSize: fontSize)
+            var lines = 1
+            if paneWidth > 0 {
+                lines = layouts.lineCount(file: loc.file, line: index, snapshot: snapshot, width: width)
+                if let old = display.old, old != index {
+                    lines = max(lines, layouts.lineCount(file: loc.file, line: old, snapshot: snapshot, width: width))
+                }
+            }
+            let code = CodeTheme.diffRowHeight(lines: lines, fontSize: fontSize)
+            return code + (editor?.row == row ? InlineReviewComposer.height : 0)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows?.count ?? 0 }
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-            guard let rows, let location = rows.location(row) else { return false }
-            return location.line >= 0 && !rows.isGap(row)
+            guard let line = patchLine(at: row, column: .unified) else { return false }
+            return line.old != nil || line.new != nil
         }
         private func prepareNearbyRows(_ row: Int, snapshot: ReviewSnapshot) {
             let block = row / 64
@@ -400,48 +460,120 @@ struct DiffStream: NSViewRepresentable {
             prefetch = Task.detached(priority: .utility) { [layouts] in
                 for next in start..<end {
                     if Task.isCancelled { return }
-                    guard let loc = rows.location(next), snapshot.lines[loc.file].indices.contains(loc.line) else { continue }
-                    _ = layouts.layout(file: loc.file, line: loc.line, snapshot: snapshot)
+                    guard let loc = rows.location(next),
+                          let display = rows.line(file: loc.file, offset: loc.line, snapshot: snapshot),
+                          let line = display.index(in: .unified) else { continue }
+                    _ = layouts.layout(file: loc.file, line: line, snapshot: snapshot)
                 }
             }
         }
 
         /// The selected lines of one file, quoted for an Ask T3 question.
-        private func askQuestion(_ selection: IndexSet) -> String? {
+        private func askQuestion(_ selection: IndexSet, column: DiffColumn) -> String? {
             guard UserDefaults.standard.bool(forKey: "t3MCPEnabled"), T3MCP.executable != nil,
                   let snapshot, let rows, let first = selection.first,
                   let start = rows.location(first) else { return nil }
-            let lines = snapshot.lines[start.file]
-            var picked: [PatchLine] = []
-            for row in selection {
-                guard let spot = rows.location(row), spot.file == start.file, lines.indices.contains(spot.line) else { continue }
-                let line = lines[spot.line]
-                if line.kind == .addition || line.kind == .deletion || line.kind == .context { picked.append(line) }
+            let picked = selection.compactMap { row in
+                rows.location(row)?.file == start.file ? patchLine(at: row, column: column) : nil
             }
             guard !picked.isEmpty else { return nil }
             let path = snapshot.files[start.file].filename
             var place = "selected lines"
-            if let range = PatchLine.commentRange(picked[...]) {
+            if let range = PatchLine.commentRange(picked[...], on: forcedSide(column)) {
                 let side = range.side == .left ? "old" : "new"
                 let low = range.lines.lowerBound, high = range.lines.upperBound
                 place = low == high ? "\(side) line \(low)" : "\(side) lines \(low)–\(high)"
             }
             var code: [String] = []
             for line in picked {
-                let mark: String = line.kind == .addition ? "+" : (line.kind == .deletion ? "-" : " ")
-                code.append(mark + line.text)
+                code.append(line.text)
             }
             return "About \(path), \(place):\n\n```diff\n" + code.joined(separator: "\n") + "\n```\n\n"
         }
 
-        private func commentTarget(_ selection: IndexSet) -> FileCommentTarget? {
+        private func forcedSide(_ column: DiffColumn) -> ReviewLineRange.Side? {
+            switch column {
+            case .unified: nil
+            case .old: .left
+            case .new: .right
+            }
+        }
+
+        private func commentTarget(_ selection: IndexSet, column: DiffColumn) -> FileCommentTarget? {
             guard let item, let snapshot, let first = selection.first, let last = selection.last,
                   last - first + 1 == selection.count,
-                  let start = rows?.location(first), let end = rows?.location(last),
-                  start.file == end.file, start.line >= 0,
-                  snapshot.lines[start.file].indices.contains(end.line),
-                  let range = PatchLine.commentRange(snapshot.lines[start.file][start.line...end.line]) else { return nil }
+                  let start = rows?.location(first), rows?.location(last)?.file == start.file else { return nil }
+            let lines = selection.compactMap { patchLine(at: $0, column: column) }
+            guard lines.count == selection.count,
+                  let range = PatchLine.commentRange(lines[...], on: forcedSide(column)) else { return nil }
             return review?.commentTarget(path: snapshot.files[start.file].filename, range: range, item: item)
+        }
+
+        private func patchLine(at row: Int, column: DiffColumn) -> PatchLine? {
+            guard let snapshot, let rows, let location = rows.location(row),
+                  let index = rows.line(file: location.file, offset: location.line, snapshot: snapshot)?.index(in: column) else { return nil }
+            let line = snapshot.lines[location.file][index]
+            return line.old != nil || line.new != nil ? line : nil
+        }
+
+        private func gutterRange(first: Int, last: Int, column: DiffColumn) -> IndexSet? {
+            guard let rows, let start = rows.location(first), patchLine(at: first, column: column) != nil else { return nil }
+            let direction = last >= first ? 1 : -1
+            var end = first
+            while end != last {
+                let next = end + direction
+                guard rows.location(next)?.file == start.file, patchLine(at: next, column: column) != nil else { break }
+                end = next
+            }
+            return IndexSet(integersIn: min(first, end)...max(first, end))
+        }
+
+        @discardableResult private func openEditor(_ selection: IndexSet, column: DiffColumn) -> Bool {
+            guard editor == nil, let row = selection.last, let target = commentTarget(selection, column: column), let table else { return false }
+            editor = (row, InlineReviewDraft(target: target))
+            table.selectionColumn = column
+            table.setGutterSelection(selection)
+            table.editorOpen = true
+            updateEditorHeight(row)
+            table.scrollRowToVisible(row)
+            return true
+        }
+
+        private func closeEditor() {
+            guard let row = editor?.row else { return }
+            editor = nil
+            table?.editorOpen = false
+            updateEditorHeight(row)
+            table?.clearSelection()
+        }
+
+        private func updateEditorHeight(_ row: Int) {
+            guard let table, row < table.numberOfRows else { return }
+            if let view = table.rowView(atRow: row, makeIfNecessary: false) as? DiffTextRow {
+                configureEditor(view, row: row)
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+            }
+        }
+
+        private func configureEditor(_ view: DiffTextRow, row: Int) {
+            guard let editor, editor.row == row, let item, let client, let table else {
+                view.setComposer(nil)
+                return
+            }
+            let quote = askQuestion(table.selectedRowIndexes, column: table.selectionColumn)
+            let draft = editor.draft
+            view.setComposer(InlineReviewComposer(draft: draft, item: item, client: client, dismiss: { [weak self] in
+                guard self?.editor?.draft === draft else { return }
+                self?.closeEditor()
+            }, ask: quote.map { context in
+                { [weak self] text in
+                    self?.closeEditor()
+                    self?.review?.askAbout(context + text)
+                }
+            }))
         }
 
         func updateHeaders(version: Int) {
@@ -462,7 +594,7 @@ struct DiffStream: NSViewRepresentable {
             guard let item, let client, let review, let viewed else { return }
             header.viewedButton.state = viewed.files[path] == true ? .on : .off
             header.viewedButton.isEnabled = viewed.files[path] != nil && !viewed.pending.contains(path)
-            header.markViewed = { viewed.toggle(path, item: item, client: client) }
+            header.markViewed = { review.toggleViewed(path, item: item, client: client, extend: NSEvent.modifierFlags.contains(.shift)) }
             let target = review.commentTarget(path: path, range: nil, item: item)
             header.commentButton.isEnabled = target != nil
             header.comment = { review.fileComment = target }
@@ -471,20 +603,12 @@ struct DiffStream: NSViewRepresentable {
         private func configureHeader(_ header: DiffHeader, file index: Int) {
             guard let snapshot, let review else { return }
             let file = snapshot.files[index]
-            header.configure(path: file.filename, status: file.status, collapsed: collapsed.contains(file.filename),
+            let isCollapsed = collapsed.contains(file.filename)
+            header.configure(path: file.filename, status: file.status, collapsed: isCollapsed,
                              additions: file.additions, deletions: file.deletions)
-            header.fold = {
-                if !review.collapsedFiles.insert(file.filename).inserted { review.collapsedFiles.remove(file.filename) }
-            }
+            header.fold = { review.fileFolds[file.filename] = !isCollapsed }
             header.openFile = { review.reveal(file.filename); review.mode = .source; review.singleFile = true }
             configureActions(header, path: file.filename)
-        }
-
-        private func plainText(_ row: Int) -> String? {
-            guard let snapshot, let loc = rows?.location(row) else { return nil }
-            if loc.line < 0 { return snapshot.files[loc.file].filename }
-            let lines = snapshot.lines[loc.file]
-            return lines.indices.contains(loc.line) ? lines[loc.line].text : nil
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -495,7 +619,8 @@ struct DiffStream: NSViewRepresentable {
                 view.identifier = id
                 return view
             }
-            guard snapshot.lines[loc.file].indices.contains(loc.line) else {
+            guard let display = rows.line(file: loc.file, offset: loc.line, snapshot: snapshot),
+                  let index = display.index(in: .unified) else {
                 let id = NSUserInterfaceItemIdentifier("diffHeaderRow")
                 let view = tableView.makeView(withIdentifier: id, owner: self) as? DiffHeaderRow ?? DiffHeaderRow()
                 view.identifier = id
@@ -505,23 +630,29 @@ struct DiffStream: NSViewRepresentable {
             let view = tableView.makeView(withIdentifier: id, owner: self) as? DiffTextRow ?? DiffTextRow()
             view.identifier = id
             prepareNearbyRows(row, snapshot: snapshot)
-            let line = snapshot.lines[loc.file][loc.line]
-            view.display(layouts.layout(file: loc.file, line: loc.line, snapshot: snapshot), text: line.spokenLabel,
-                         kind: line.kind, fill: line.fill, digits: snapshot.lineDigits, fontSize: fontSize)
+            func code(_ index: Int, column: DiffColumn) -> DiffTextRow.Code {
+                let patch = snapshot.lines[loc.file][index]
+                return DiffTextRow.Code(layout: layouts.layout(file: loc.file, line: index, snapshot: snapshot, column: column),
+                                        kind: patch.kind, fill: patch.fill)
+            }
+            let line = snapshot.lines[loc.file][index]
+            let columns: [DiffColumn: DiffTextRow.Code]
+            if options.split && !display.spansColumns {
+                var split: [DiffColumn: DiffTextRow.Code] = [:]
+                if let old = display.old { split[.old] = code(old, column: .old) }
+                if let new = display.new { split[.new] = code(new, column: .new) }
+                columns = split
+            } else {
+                columns = [.unified: code(index, column: .unified)]
+            }
+            view.display(columns, text: line.spokenLabel, digits: snapshot.lineDigits[loc.file],
+                         fontSize: fontSize, wraps: options.wraps, commentable: line.old != nil || line.new != nil)
             view.toolTip = line.coordinates
-            // A gutter comment button appears on hover (and on a selected line) for lines that
-            // can take a review comment; it comments on the selection when this row is in it.
-            let commentable = line.kind == .addition || line.kind == .deletion || line.kind == .context
-            view.setAccessibilityCustomActions(commentable ? [NSAccessibilityCustomAction(name: "Comment on line") { [weak view] in
-                view?.comment?()
-                return true
+            configureEditor(view, row: row)
+            let commentable = line.old != nil || line.new != nil
+            view.setAccessibilityCustomActions(commentable ? [NSAccessibilityCustomAction(name: "Comment on line") { [weak self] in
+                self?.openEditor(IndexSet(integer: row), column: columns[.unified] != nil ? .unified : columns[.new] != nil ? .new : .old) ?? false
             }] : [])
-            view.comment = commentable ? { [weak self, weak tableView] in
-                guard let self, let tableView else { return }
-                let selection = tableView.selectedRowIndexes.contains(row) ? tableView.selectedRowIndexes : IndexSet(integer: row)
-                if !tableView.selectedRowIndexes.contains(row) { tableView.selectRowIndexes(selection, byExtendingSelection: false) }
-                if let target = self.commentTarget(selection) { self.review?.fileComment = target }
-            } : nil
             return view
         }
 
@@ -538,9 +669,13 @@ struct DiffStream: NSViewRepresentable {
             }
             if snapshot.lines[loc.file].isEmpty, let item, let client, let asset = file.asset {
                 return NSHostingView(rootView: AssetPreview(file: file, kind: asset, item: item, review: review, client: client)
-                    .padding(.leading, CodeTheme.codeStart(snapshot.lineDigits, fontSize: fontSize))
+                    .padding(.leading, CodeTheme.codeStart(snapshot.lineDigits[loc.file], fontSize: fontSize))
                     .padding(.vertical, 10).padding(.trailing, 14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+            }
+            if !snapshot.lines[loc.file].isEmpty, rows.lineCount(file: loc.file, snapshot: snapshot) == 0 {
+                return NSHostingView(rootView: Text("Whitespace-only changes hidden").font(.caption)
+                    .foregroundStyle(Ink.dim).padding(.leading, 14).frame(maxWidth: .infinity, alignment: .leading))
             }
             if snapshot.lines[loc.file].isEmpty, let item, let client {
                 return NSHostingView(rootView: PatchRecoveryRow(file: file, item: item, review: review, client: client)
@@ -555,6 +690,9 @@ private final class DiffScrollView: NSScrollView {
     let pinnedHeader = DiffHeader()
     private let headerClip = HeaderClip()
     private var offset: CGFloat?
+    private let oldScroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 140, height: 14))
+    private let newScroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 140, height: 14))
+    private var splitHorizontalContentWidth: CGFloat = 0
     /// Where the visible diff starts below the header and controls drawn over it.
     var pinnedTop: CGFloat = 0
 
@@ -564,9 +702,62 @@ private final class DiffScrollView: NSScrollView {
         headerClip.isHidden = true
         headerClip.addSubview(pinnedHeader)
         addSubview(headerClip, positioned: .above, relativeTo: contentView)
+        for scroller in [oldScroller, newScroller] {
+            scroller.isHidden = true
+            scroller.scrollerStyle = .overlay
+            scroller.target = self
+            scroller.action = #selector(scrollLane)
+            addSubview(scroller, positioned: .above, relativeTo: contentView)
+        }
+        oldScroller.setAccessibilityLabel("Scroll old code horizontally")
+        newScroller.setAccessibilityLabel("Scroll new code horizontally")
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setSplitHorizontalContentWidth(_ width: CGFloat) {
+        if splitHorizontalContentWidth != width { splitHorizontalContentWidth = width }
+        positionLaneScrollers()
+    }
+
+    private func positionLaneScrollers() {
+        guard let table = documentView as? DiffTable else { return }
+        let clip = contentView.frame
+        let half = floor(clip.width / 2)
+        let limit = max(0, splitHorizontalContentWidth - half)
+        table.setHorizontalLimit(limit)
+        for (column, scroller) in [(DiffColumn.old, oldScroller), (.new, newScroller)] {
+            scroller.isHidden = limit == 0
+            guard limit > 0 else { continue }
+            let x = clip.minX + (column == .new ? half : 0)
+            let y = isFlipped ? clip.maxY - 14 : clip.minY
+            let frame = NSRect(x: x, y: y, width: half, height: 14)
+            if scroller.frame != frame { scroller.frame = frame }
+            scroller.knobProportion = half / splitHorizontalContentWidth
+            scroller.doubleValue = table.horizontalOffset(for: column) / limit
+        }
+    }
+
+    @objc private func scrollLane(_ sender: NSScroller) {
+        guard let table = documentView as? DiffTable else { return }
+        let column: DiffColumn = sender === oldScroller ? .old : .new
+        table.setHorizontalOffset(CGFloat(sender.doubleValue) * table.horizontalLimit, for: column)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let table = documentView as? DiffTable, table.horizontalLimit > 0 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        let shifted = event.modifierFlags.contains(.shift) && dx == 0
+        guard shifted || abs(dx) > abs(dy) else { super.scrollWheel(with: event); return }
+        let x = contentView.convert(event.locationInWindow, from: nil).x
+        let column: DiffColumn = x < contentView.bounds.midX ? .old : .new
+        let delta = (shifted ? dy : dx) * (event.hasPreciseScrollingDeltas ? 1 : 12)
+        table.setHorizontalOffset(table.horizontalOffset(for: column) - delta, for: column)
+        positionLaneScrollers()
+    }
 
     func setPinnedHeader(offset: CGFloat?) {
         if self.offset != offset {
@@ -579,6 +770,7 @@ private final class DiffScrollView: NSScrollView {
     override func layout() {
         super.layout()
         positionHeader()
+        positionLaneScrollers()
     }
 
     private func positionHeader() {
@@ -602,6 +794,28 @@ private final class HeaderClip: NSView {
 }
 
 final class DiffTable: NSTableView {
+    private(set) var horizontalLimit: CGFloat = 0
+    private var horizontalOffsets: [DiffColumn: CGFloat] = [:]
+
+    func horizontalOffset(for column: DiffColumn) -> CGFloat { horizontalOffsets[column] ?? 0 }
+
+    func setHorizontalLimit(_ limit: CGFloat) {
+        guard limit != horizontalLimit else { return }
+        horizontalLimit = limit
+        for column in [DiffColumn.old, .new] { setHorizontalOffset(horizontalOffset(for: column), for: column) }
+    }
+
+    func setHorizontalOffset(_ value: CGFloat, for column: DiffColumn) {
+        let next = min(max(0, value), horizontalLimit)
+        guard next != horizontalOffset(for: column) else { return }
+        horizontalOffsets[column] = next
+        let visible = rows(in: visibleRect)
+        guard visible.location != NSNotFound else { return }
+        for row in visible.location..<NSMaxRange(visible) {
+            rowView(atRow: row, makeIfNecessary: false)?.needsDisplay = true
+        }
+    }
+
     /// The one row whose gutter shows the comment button under the mouse.
     private(set) var hoveredRow = -1 { didSet { if hoveredRow != oldValue { redrawBubble(oldValue); redrawBubble(hoveredRow) } } }
     /// The last row of a selection keeps its button, so the selection can be commented on.
@@ -618,7 +832,18 @@ final class DiffTable: NSTableView {
     }
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        hoveredRow = row(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        hoveredRow = row(at: point)
+        guard hoveredRow >= 0, let view = rowView(atRow: hoveredRow, makeIfNecessary: false) as? DiffTextRow else {
+            NSCursor.arrow.set()
+            return
+        }
+        let local = view.convert(point, from: self)
+        if codeForRow?(hoveredRow, view.column(at: local)) != nil, !view.isOverComposer(local) {
+            (view.isGutter(local) && !editorOpen ? NSCursor.pointingHand : NSCursor.iBeam).set()
+        } else if !view.isOverComposer(local) {
+            NSCursor.arrow.set()
+        }
     }
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
@@ -636,11 +861,64 @@ final class DiffTable: NSTableView {
     }
     private func redrawBubble(_ row: Int) {
         guard row >= 0, row < numberOfRows, let view = rowView(atRow: row, makeIfNecessary: false) as? DiffTextRow else { return }
-        view.setNeedsDisplay(view.bubble)
+        view.needsDisplay = true
     }
 
-    var commentTarget: ((IndexSet) -> FileCommentTarget?)?
-    var compose: ((FileCommentTarget) -> Void)?
+    var commentTarget: ((IndexSet, DiffColumn) -> FileCommentTarget?)?
+    var compose: ((IndexSet, DiffColumn) -> Void)?
+    var cancelEditor: (() -> Bool)?
+    var gutterRange: ((Int, Int, DiffColumn) -> IndexSet?)?
+    var codeForRow: ((Int, DiffColumn) -> String?)?
+    var editorOpen = false
+    var selectionColumn = DiffColumn.unified {
+        didSet {
+            if oldValue != selectionColumn, let first = selectedRowIndexes.first, let last = selectedRowIndexes.last {
+                redrawText(first...last)
+            }
+        }
+    }
+    private(set) var textColumn = DiffColumn.unified
+    var reviewColumn: DiffColumn { textSelection?.isEmpty == false ? textColumn : selectionColumn }
+    private enum Drag {
+        case gutter(anchor: Int)
+        case text(anchor: DiffTextPosition)
+    }
+    private var drag: Drag?
+    private var gutterAnchor: Int?
+    private(set) var textSelection: DiffTextSelection? {
+        didSet {
+            if oldValue != textSelection {
+                redrawText(oldValue?.rows)
+                redrawText(textSelection?.rows)
+            }
+        }
+    }
+    var reviewSelection: IndexSet {
+        if let textSelection, !textSelection.isEmpty { return IndexSet(integersIn: textSelection.rows) }
+        return selectedRowIndexes
+    }
+
+    func setGutterSelection(_ selection: IndexSet) {
+        textSelection = nil
+        selectRowIndexes(selection, byExtendingSelection: false)
+    }
+
+    func clearSelection() {
+        textSelection = nil
+        gutterAnchor = nil
+        deselectAll(nil)
+    }
+
+    private func redrawText(_ range: ClosedRange<Int>?) {
+        guard let range else { return }
+        let visible = rows(in: visibleRect)
+        guard visible.location != NSNotFound else { return }
+        let low = max(visible.location, range.lowerBound), high = min(NSMaxRange(visible), range.upperBound + 1)
+        guard low < high else { return }
+        for row in low..<high {
+            rowView(atRow: row, makeIfNecessary: false)?.needsDisplay = true
+        }
+    }
     /// Opens the references panel for a name, like clicking a symbol on GitHub.
     var findReferences: ((String) -> Void)?
     private var menuName: String?
@@ -652,22 +930,95 @@ final class DiffTable: NSTableView {
         return view.name(at: view.convert(point, from: self))
     }
 
-    /// ⌘-click on a name shows where it is defined and used.
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), let name = name(at: convert(event.locationInWindow, from: nil)) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
+        guard row >= 0, let view = rowView(atRow: row, makeIfNecessary: false) as? DiffTextRow else {
+            if !editorOpen { clearSelection() }
+            super.mouseDown(with: event)
+            return
+        }
+        let local = view.convert(point, from: self)
+        let column = view.column(at: local)
+        if event.modifierFlags.contains(.command), let name = view.name(at: local) {
             findReferences?(name)
             return
         }
-        super.mouseDown(with: event)
+        if view.isOverComposer(local) { return }
+        guard let code = codeForRow?(row, column) else {
+            if !editorOpen { clearSelection() }
+            return
+        }
+        window?.makeFirstResponder(self)
+        if view.isGutter(local), !editorOpen {
+            let first = event.modifierFlags.contains(.shift) && column == selectionColumn ? gutterAnchor ?? row : row
+            if column != selectionColumn { deselectAll(nil) }
+            selectionColumn = column
+            gutterAnchor = first
+            drag = .gutter(anchor: first)
+            if let selection = gutterRange?(first, row, column) { setGutterSelection(selection) }
+        } else if let position = textPosition(at: point, column: column) {
+            if !editorOpen { deselectAll(nil) }
+            let first = event.modifierFlags.contains(.shift) && column == textColumn ? textSelection?.anchor ?? position : position
+            if column != textColumn { textSelection = nil }
+            textColumn = column
+            drag = .text(anchor: first)
+            textSelection = DiffTextSelection(anchor: first, head: position)
+            if event.clickCount == 2, let word = (code as NSString).rangeOfWord(at: position.offset) {
+                let start = DiffTextPosition(row: row, offset: word.location)
+                textSelection = DiffTextSelection(anchor: start, head: DiffTextPosition(row: row, offset: NSMaxRange(word)))
+            } else if event.clickCount >= 3 {
+                let start = DiffTextPosition(row: row, offset: 0)
+                textSelection = DiffTextSelection(anchor: start, head: DiffTextPosition(row: row, offset: code.utf16.count))
+            }
+        }
     }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag else { super.mouseDragged(with: event); return }
+        autoscroll(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        switch drag {
+        case let .gutter(anchor):
+            let destination = row(at: point)
+            if destination >= 0, let selection = gutterRange?(anchor, destination, selectionColumn) { setGutterSelection(selection) }
+        case let .text(anchor):
+            if let head = textPosition(at: point, column: textColumn) { textSelection = DiffTextSelection(anchor: anchor, head: head) }
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let drag else { super.mouseUp(with: event); return }
+        self.drag = nil
+        if case .gutter = drag { compose?(selectedRowIndexes, selectionColumn) }
+    }
+
+    private func textPosition(at point: NSPoint, column: DiffColumn) -> DiffTextPosition? {
+        let row = row(at: point)
+        guard row >= 0, let view = rowView(atRow: row, makeIfNecessary: false) as? DiffTextRow,
+              codeForRow?(row, column) != nil,
+              let offset = view.textOffset(at: view.convert(point, from: self), column: column) else { return nil }
+        return DiffTextPosition(row: row, offset: offset)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if cancelEditor?() == true { return }
+        clearSelection()
+    }
+
     /// Returns the question text for the selected lines when T3 is set up, nil otherwise.
-    var askT3: ((IndexSet) -> String?)?
+    var askT3: ((IndexSet, DiffColumn) -> String?)?
     private var selectedQuestion: String?
-    private var selectedTarget: FileCommentTarget?
+    private var menuSelection = IndexSet()
+    private var menuColumn = DiffColumn.unified
     override func menu(for event: NSEvent) -> NSMenu? {
-        let clicked = row(at: convert(event.locationInWindow, from: nil))
-        guard clicked >= 0 else { return nil }
-        if !selectedRowIndexes.contains(clicked) { selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false) }
+        let point = convert(event.locationInWindow, from: nil)
+        let clicked = row(at: point)
+        guard clicked >= 0, let view = rowView(atRow: clicked, makeIfNecessary: false) as? DiffTextRow else { return nil }
+        menuColumn = view.column(at: view.convert(point, from: self))
+        guard codeForRow?(clicked, menuColumn) != nil else { return nil }
+        let selected = reviewSelection
+        menuSelection = menuColumn == reviewColumn && selected.contains(clicked) ? selected : IndexSet(integer: clicked)
         let menu = NSMenu()
         menu.autoenablesItems = false
         menuName = name(at: convert(event.locationInWindow, from: nil))
@@ -679,16 +1030,20 @@ final class DiffTable: NSTableView {
         let entry = menu.addItem(withTitle: "Comment on selected lines…", action: #selector(commentSelection), keyEquivalent: "c")
         entry.keyEquivalentModifierMask = [.command, .option]
         entry.target = self
-        selectedTarget = commentTarget?(selectedRowIndexes)
-        entry.isEnabled = selectedTarget != nil
-        selectedQuestion = askT3?(selectedRowIndexes)
+        entry.isEnabled = !editorOpen && commentTarget?(menuSelection, menuColumn) != nil
+        selectedQuestion = askT3?(menuSelection, menuColumn)
         if selectedQuestion != nil {
             let ask = menu.addItem(withTitle: "Ask T3 about selected lines…", action: #selector(askSelection), keyEquivalent: "")
             ask.target = self
         }
-        let copy = menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+        let copy = menu.addItem(withTitle: "Copy", action: #selector(copyFromMenu), keyEquivalent: "")
         copy.target = self
         return menu
+    }
+
+    @objc private func copyFromMenu() {
+        if textSelection?.isEmpty == false, menuColumn == textColumn, menuSelection == reviewSelection { copy(nil) }
+        else if let text = copyRows?(menuSelection, menuColumn), !text.isEmpty { copyReviewValue(text) }
     }
 
     @objc private func findMenuName() {
@@ -701,170 +1056,271 @@ final class DiffTable: NSTableView {
     var askQuestion: ((String) -> Void)?
 
     @objc private func commentSelection() {
-        if let selectedTarget { compose?(selectedTarget) }
+        compose?(menuSelection, menuColumn)
     }
-    var copyRows: ((IndexSet) -> String)?
+    var copyRows: ((IndexSet, DiffColumn) -> String)?
     @objc func copy(_ sender: Any?) {
-        guard let text = copyRows?(selectedRowIndexes), !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let selection = textSelection
+        let text = if let selection, !selection.isEmpty, let codeForRow {
+            selection.copy { codeForRow($0, textColumn) }
+        } else {
+            copyRows?(selectedRowIndexes, selectionColumn) ?? ""
+        }
+        guard !text.isEmpty else { return }
+        copyReviewValue(text)
     }
 }
 
 /// Draw directly into AppKit's virtualized row. A text field or a second backing
 /// layer for every code line adds layout and compositing work during fast scrolling.
 private final class DiffTextRow: NSTableRowView {
-    /// Rows are laid out by hand, never with constraints. Without this, every row the table
-    /// adds while scrolling asks the whole SwiftUI window to re-measure itself.
-    override var needsUpdateConstraints: Bool { get { false } set {} }
-    var comment: (() -> Void)?
-    /// The gutter comment button, drawn over the +/− marker column so the line number stays legible.
-    var bubble: NSRect {
-        NSRect(x: CodeTheme.inset + CGFloat(digits) * CodeTheme.advance(for: fontSize) + 3,
-               y: ((CodeTheme.lineHeight(for: fontSize) - 16) / 2).rounded(), width: 16, height: 16)
+    struct Code {
+        let layout: DiffLineLayout
+        let kind: PatchLine.Kind
+        let fill: NSColor?
     }
+
+    override var needsUpdateConstraints: Bool { get { false } set {} }
+    private var columns: [DiffColumn: Code] = [:]
+    private var wrapped: [DiffColumn: (width: CGFloat, lines: [CTLine])] = [:]
     private var digits = CodeTheme.numberColumns
     private var fontSize = CodeTheme.defaultFontSize
-
-    override func mouseDown(with event: NSEvent) {
-        if comment != nil, showsBubble, bubble.insetBy(dx: -3, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
-            comment?()
-            return
-        }
-        super.mouseDown(with: event)
+    private var wraps = true
+    private var commentable = false
+    private var composer: NSHostingView<InlineReviewComposer>?
+    private var table: DiffTable? { superview as? DiffTable }
+    private var gutterWidth: CGFloat { CodeTheme.gutterWidth(digits, fontSize: fontSize) }
+    private var codeStart: CGFloat { CodeTheme.codeStart(digits, fontSize: fontSize) }
+    private var step: CGFloat { CodeTheme.lineHeight(for: fontSize) }
+    private var split: Bool { columns[.unified] == nil }
+    private var laneWidth: CGFloat { split ? floor(bounds.width / 2) : bounds.width }
+    private var showsBubble: Bool {
+        guard let table, !table.editorOpen else { return false }
+        let row = table.row(for: self)
+        return commentable && row >= 0 && (row == table.hoveredRow || row == table.selectionEnd)
     }
+
+    func setComposer(_ content: InlineReviewComposer?) {
+        if let content {
+            if composer?.rootView.draft === content.draft { return }
+            composer?.removeFromSuperview()
+            let view = NSHostingView(rootView: content)
+            composer = view
+            addSubview(view)
+        } else {
+            guard let composer else { return }
+            composer.removeFromSuperview()
+            self.composer = nil
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let composer else { return }
+        let start = gutterWidth + originX(table?.selectionColumn ?? .unified)
+        composer.frame = NSRect(x: start, y: max(0, isFlipped ? bounds.height - InlineReviewComposer.height : 0),
+                                width: max(0, laneWidth - gutterWidth), height: InlineReviewComposer.height)
+    }
+
+    func isOverComposer(_ point: NSPoint) -> Bool { composer?.frame.contains(point) == true }
+    func column(at point: NSPoint) -> DiffColumn { split ? (point.x < laneWidth ? .old : .new) : .unified }
+    private func originX(_ column: DiffColumn) -> CGFloat { column == .new ? laneWidth : 0 }
+
+    func isGutter(_ point: NSPoint) -> Bool {
+        let column = column(at: point)
+        return point.x - originX(column) < gutterWidth || (showsBubble && bubble(in: column).contains(point))
+    }
+
+    private func bubble(in column: DiffColumn) -> NSRect {
+        NSRect(x: originX(column) + gutterWidth - 7,
+               y: isFlipped ? (step - 14) / 2 : bounds.height - (step + 14) / 2, width: 14, height: 14)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
-        comment = nil
+        setComposer(nil)
     }
 
-    /// The table owns hover and selection state, so only one row can show the button at a
-    /// time; per-row tracking areas missed exits while scrolling and left buttons behind.
-    private var showsBubble: Bool {
-        guard let table = superview as? DiffTable else { return false }
-        let row = table.row(for: self)
-        return row >= 0 && (row == table.hoveredRow || row == table.selectionEnd)
-    }
-
-    private var line: DiffLineLayout?
-    /// The code split at the row's current width, kept until the width or line changes.
-    private var wrapped: (width: CGFloat, lines: [CTLine])?
-    private var fill: NSColor?
-    private var kind = PatchLine.Kind.context
-    func display(_ line: DiffLineLayout, text: String, kind: PatchLine.Kind, fill: NSColor?, digits: Int,
-                 fontSize: CGFloat = CodeTheme.defaultFontSize) {
-        if self.line !== line { wrapped = nil }
-        self.line = line
+    func display(_ columns: [DiffColumn: Code], text: String, digits: Int, fontSize: CGFloat, wraps: Bool, commentable: Bool) {
+        self.columns = columns
         self.digits = digits
         self.fontSize = fontSize
-        self.kind = kind
-        self.fill = fill
+        self.wraps = wraps
+        self.commentable = commentable
+        wrapped.removeAll(keepingCapacity: true)
         setAccessibilityLabel(text)
         needsDisplay = true
     }
 
-    override func drawBackground(in dirtyRect: NSRect) {
-        // Separators draw their own rounded bar instead of a full-width band.
-        if let fill, kind != .hunk {
-            fill.setFill()
-            dirtyRect.intersection(visibleRect).fill()
-        }
-    }
+    override func drawSelection(in dirtyRect: NSRect) {}
+    override func drawBackground(in dirtyRect: NSRect) {}
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard let context = NSGraphicsContext.current?.cgContext, let line else { return }
-        let step = CodeTheme.lineHeight(for: fontSize)
-        let start = CodeTheme.codeStart(digits, fontSize: fontSize)
-        if kind == .hunk {
-            drawSeparator(line, start: start, context: context)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        if let code = columns[.unified], code.kind == .hunk {
+            drawSeparator(code.layout, start: gutterWidth + 8, context: context)
             return
         }
-        // The edge bar is solid for additions and dashed for deletions, so the change type
-        // reads without color too (there is no +/− column).
-        if kind == .addition {
-            CodeTheme.additionEdge.setFill()
-            NSRect(x: 0, y: 0, width: CodeTheme.edge, height: bounds.height).intersection(dirtyRect).fill()
-        } else if kind == .deletion {
-            CodeTheme.deletionEdge.setFill()
-            var y: CGFloat = 0
-            while y < bounds.height {
-                NSRect(x: 0, y: y, width: CodeTheme.edge, height: 2).intersection(dirtyRect).fill()
-                y += 4
-            }
+
+        let shown: [DiffColumn] = split ? [.old, .new] : [.unified]
+        for column in shown {
+            let frame = NSRect(x: originX(column), y: 0, width: laneWidth, height: bounds.height)
+            guard dirtyRect.intersects(frame) else { continue }
+            guard let code = columns[column] else { drawSpacer(in: frame, context: context); continue }
+            let selected = isSelected && (table?.selectionColumn ?? .unified) == column
+            draw(code, in: frame, column: column, selected: selected, context: context)
         }
-        let width = CodeTheme.wrapWidth(rowWidth: bounds.width, digits: digits, fontSize: fontSize)
-        if wrapped?.width != width { wrapped = (width, line.lines(width: width)) }
-        let pieces = wrapped?.lines ?? [line.body]
-        if !line.emphasis.isEmpty, kind == .addition || kind == .deletion {
-            drawChangedWords(line.emphasis, pieces: pieces, start: start, step: step)
+        if split {
+            CodeTheme.headerRule.setFill()
+            NSRect(x: laneWidth - 0.5, y: 0, width: 1, height: bounds.height).intersection(dirtyRect).fill()
         }
+    }
+
+    private func draw(_ code: Code, in frame: NSRect, column: DiffColumn, selected: Bool, context: CGContext) {
+        context.saveGState()
+        context.clip(to: frame)
+        defer { context.restoreGState() }
+        if let fill = selected ? CodeTheme.lineSelection : code.fill {
+            fill.setFill()
+            frame.fill()
+            (selected ? CodeTheme.gutterSelection : code.kind.gutterFill).setFill()
+            NSRect(x: frame.minX, y: 0, width: gutterWidth, height: frame.height).fill()
+        }
+        let edge = NSRect(x: frame.minX, y: 0, width: CodeTheme.edge, height: frame.height)
+        if selected {
+            CodeTheme.selectionEdge.setFill()
+            edge.fill()
+        } else {
+            code.kind.drawEdge(in: edge, flipped: isFlipped)
+        }
+
+        let pieces = pieces(for: code.layout, column: column)
+        let offset = table?.horizontalOffset(for: column) ?? 0
+        let start = frame.minX + codeStart - offset
+        let body = NSRect(x: frame.minX + gutterWidth, y: 0, width: max(0, frame.width - gutterWidth), height: frame.height)
+        context.saveGState()
+        context.clip(to: body)
+        if !code.layout.emphasis.isEmpty, code.kind == .addition || code.kind == .deletion {
+            paint(code.layout.emphasis, pieces: pieces, x: start, fill: code.kind.wordFill, inline: true)
+        }
+        if let table, table.textColumn == column,
+           let selection = table.textSelection?.range(in: table.row(for: self), length: code.layout.textLength) {
+            paint([selection], pieces: pieces, x: start, fill: CodeTheme.textSelection, inline: false)
+        }
+        context.restoreGState()
         context.saveGState()
         context.textMatrix = .identity
+        context.setShouldSmoothFonts(false)
         if isFlipped {
-            context.translateBy(x: 0, y: bounds.height)
+            context.translateBy(x: 0, y: frame.height)
             context.scaleBy(x: 1, y: -1)
         }
-        // The first line sits at the top; wrapped lines follow one line height apart.
         let font = CodeTheme.font(size: fontSize)
-        let firstBaseline = bounds.height - step + ((step - (font.ascender - font.descender)) / 2 - font.descender).rounded()
-        context.textPosition = CGPoint(x: CodeTheme.inset, y: firstBaseline)
-        CTLineDraw(line.gutter, context)
+        let baseline = frame.height - step + ((step - (font.ascender - font.descender)) / 2 - font.descender).rounded()
+        context.textPosition = CGPoint(x: frame.minX + CodeTheme.inset(for: fontSize), y: baseline)
+        CTLineDraw(selected ? code.layout.selectedGutter : code.layout.gutter, context)
+        context.clip(to: body)
         for (index, piece) in pieces.enumerated() {
-            context.textPosition = CGPoint(x: start, y: firstBaseline - CGFloat(index) * step)
+            context.textPosition = CGPoint(x: start, y: baseline - CGFloat(index) * step)
             CTLineDraw(piece, context)
         }
         context.restoreGState()
-        if comment != nil && showsBubble { drawCommentButton() }
+        if showsBubble && (selected || column == bubbleColumn) { drawCommentButton(in: column) }
     }
 
-    /// The name under a point in this row's code, using the lines as last drawn.
-    func name(at point: NSPoint) -> String? {
-        guard let line, kind != .hunk else { return nil }
-        let step = CodeTheme.lineHeight(for: fontSize)
-        let pieces = wrapped?.lines ?? [line.body]
+    private var bubbleColumn: DiffColumn {
+        guard let table, let window else { return .unified }
+        if table.selectionEnd == table.row(for: self) { return table.selectionColumn }
+        return column(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    private func drawSpacer(in frame: NSRect, context: CGContext) {
+        CodeTheme.color(0x0B0B0B).setFill()
+        frame.fill()
+        context.saveGState()
+        context.clip(to: NSRect(x: frame.minX + gutterWidth, y: 0, width: max(0, frame.width - gutterWidth), height: frame.height))
+        context.setStrokeColor(CodeTheme.color(0x1B1B1B).cgColor)
+        context.setLineWidth(1)
+        var x = frame.minX - frame.height
+        while x < frame.maxX {
+            context.move(to: CGPoint(x: x, y: frame.minY))
+            context.addLine(to: CGPoint(x: x + frame.height, y: frame.maxY))
+            x += 6
+        }
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    private func pieces(for line: DiffLineLayout, column: DiffColumn) -> [CTLine] {
+        if !wraps { return [line.body] }
+        let width = CodeTheme.wrapWidth(rowWidth: laneWidth, digits: digits, fontSize: fontSize)
+        if let existing = wrapped[column], existing.width == width { return existing.lines }
+        let pieces = line.lines(width: width)
+        wrapped[column] = (width, pieces)
+        return pieces
+    }
+
+    func textOffset(at point: NSPoint, column: DiffColumn) -> Int? {
+        guard let code = columns[column], code.kind != .hunk, !isOverComposer(point) else { return nil }
+        let pieces = pieces(for: code.layout, column: column)
         let fromTop = isFlipped ? point.y : bounds.height - point.y
-        let index = Int(fromTop / step)
-        let x = point.x - CodeTheme.codeStart(digits, fontSize: fontSize)
-        guard pieces.indices.contains(index), x >= 0,
-              x <= CGFloat(CTLineGetTypographicBounds(pieces[index], nil, nil, nil)) else { return nil }
-        return line.identifier(around: CTLineGetStringIndexForPosition(pieces[index], CGPoint(x: x, y: 0)))
+        let index = max(0, min(pieces.count - 1, Int(fromTop / step)))
+        let piece = pieces[index]
+        let span = CTLineGetStringRange(piece)
+        let x = point.x - originX(column) - codeStart + (table?.horizontalOffset(for: column) ?? 0)
+        if x <= 0 { return span.location }
+        if x >= CTLineGetTypographicBounds(piece, nil, nil, nil) { return span.location + span.length }
+        let offset = CTLineGetStringIndexForPosition(piece, CGPoint(x: x, y: 0))
+        return offset == kCFNotFound ? nil : offset
     }
 
-    /// Tints the words that changed against the paired line, on whichever screen line they wrap to.
-    private func drawChangedWords(_ ranges: [NSRange], pieces: [CTLine], start: CGFloat, step: CGFloat) {
-        (kind == .addition ? CodeTheme.additionWord : CodeTheme.deletionWord).setFill()
+    func name(at point: NSPoint) -> String? {
+        let column = column(at: point)
+        guard let line = columns[column]?.layout, !isGutter(point),
+              let offset = textOffset(at: point, column: column), offset < line.textLength else { return nil }
+        return line.identifier(around: offset)
+    }
+
+    private func paint(_ ranges: [NSRange], pieces: [CTLine], x: CGFloat, fill: NSColor, inline: Bool) {
+        fill.setFill()
         for (index, piece) in pieces.enumerated() {
             let span = CTLineGetStringRange(piece)
             let top = isFlipped ? CGFloat(index) * step : bounds.height - CGFloat(index + 1) * step
             for range in ranges {
-                let low = max(range.location, span.location), high = min(NSMaxRange(range), span.location + span.length)
-                guard high > low else { continue }
-                let x1 = CTLineGetOffsetForStringIndex(piece, low, nil), x2 = CTLineGetOffsetForStringIndex(piece, high, nil)
-                let box = NSRect(x: start + x1 - 1, y: top + 2, width: x2 - x1 + 2, height: step - 4)
-                NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).fill()
+                let overlap = NSIntersectionRange(range, NSRange(location: span.location, length: span.length))
+                guard overlap.length > 0 else { continue }
+                let x1 = CTLineGetOffsetForStringIndex(piece, overlap.location, nil)
+                let x2 = CTLineGetOffsetForStringIndex(piece, NSMaxRange(overlap), nil)
+                let box = NSRect(x: x + min(x1, x2), y: top + (inline ? (step - 15) / 2 : 0),
+                                 width: abs(x2 - x1), height: inline ? 15 : step)
+                if inline { NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2).fill() }
+                else { box.fill() }
             }
         }
     }
 
-    /// A quiet rounded bar standing for the unchanged lines between hunks, like T3 Code's
-    /// "N unmodified lines" rows. A label wider than the pane is shortened with an ellipsis.
     private func drawSeparator(_ line: DiffLineLayout, start: CGFloat, context: CGContext) {
-        let bar = NSRect(x: 6, y: 2, width: max(0, bounds.width - 14), height: bounds.height - 4)
+        let bar = NSRect(x: 8, y: 0, width: max(0, bounds.width - 16), height: bounds.height)
         CodeTheme.separatorFill.setFill()
         NSBezierPath(roundedRect: bar, xRadius: 5, yRadius: 5).fill()
+        DiffIcon.hunkBoth.image(size: 16, ink: 0x7A7A7A)
+            .draw(in: NSRect(x: 16, y: (bounds.height - 16) / 2, width: 16, height: 16),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let available = bar.maxX - 10 - start
         var label = line.body
         if line.bodyWidth > available, available > 0 {
-            let font = NSFont.systemFont(ofSize: max(10.5, fontSize - 1))
             let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [
-                .font: font, .foregroundColor: CodeTheme.separatorText]))
+                .font: CodeTheme.separatorFont, .foregroundColor: CodeTheme.separatorText]))
             label = CTLineCreateTruncatedLine(line.body, Double(available), .end, ellipsis) ?? line.body
         }
         var ascent: CGFloat = 0, descent: CGFloat = 0
         _ = CTLineGetTypographicBounds(label, &ascent, &descent, nil)
         context.saveGState()
         context.textMatrix = .identity
+        context.setShouldSmoothFonts(false)
         if isFlipped {
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
@@ -874,27 +1330,17 @@ private final class DiffTextRow: NSTableRowView {
         context.restoreGState()
     }
 
-    private func drawCommentButton() {
-        // A quiet tinted chip rather than a solid blue block, so it reads as a hint.
-        let rect = bubble
+    private func drawCommentButton(in column: DiffColumn) {
+        let rect = bubble(in: column)
         let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-        NSColor(Ink.blue).withAlphaComponent(0.2).setFill()
+        CodeTheme.selectionEdge.withAlphaComponent(0.2).setFill()
         shape.fill()
-        NSColor(Ink.blue).withAlphaComponent(0.5).setStroke()
+        CodeTheme.selectionEdge.withAlphaComponent(0.5).setStroke()
         shape.lineWidth = 1
         shape.stroke()
-        let symbol = NSImage(systemSymbolName: "plus", accessibilityDescription: "Comment on line")?
-            .withSymbolConfiguration(.init(pointSize: 8.5, weight: .semibold))
-        guard let symbol else { return }
-        let tinted = NSImage(size: symbol.size, flipped: false) { box in
-            symbol.draw(in: box)
-            NSColor(Ink.blue).set()
-            box.fill(using: .sourceAtop)
-            return true
-        }
-        tinted.draw(in: NSRect(x: (rect.midX - symbol.size.width / 2).rounded(), y: (rect.midY - symbol.size.height / 2).rounded(),
-                               width: symbol.size.width, height: symbol.size.height),
-                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        DiffIcon.plus.image(size: 12, ink: 0x81C8F8)
+            .draw(in: rect.insetBy(dx: 1, dy: 1), from: .zero, operation: .sourceOver,
+                  fraction: 1, respectFlipped: true, hints: nil)
     }
 }
 
@@ -922,11 +1368,11 @@ private final class DiffHeader: NSView {
     /// adds while scrolling asks the whole SwiftUI window to re-measure itself.
     override var needsUpdateConstraints: Bool { get { false } set {} }
     let toggle = NSButton()
-    let fileButton = ChipButton(title: "View file", symbol: "doc.text.magnifyingglass", quiet: true,
+    let fileButton = ChipButton(title: "View file", symbol: .file,
                                 accessibilityName: "View full file")
-    let viewedButton = ChipButton(title: "Viewed", symbol: "circle", toggles: true)
+    let viewedButton = ChipButton(title: "Viewed", symbol: .check, toggles: true)
     // A different glyph from the PR-level Comment in the toolbar, since this one targets the file.
-    let commentButton = ChipButton(title: "Comment", symbol: "plus.bubble", quiet: true,
+    let commentButton = ChipButton(title: "Comment", symbol: .message,
                                    accessibilityName: "Comment on file")
     var markViewed: (() -> Void)?
     var comment: (() -> Void)?
@@ -939,7 +1385,8 @@ private final class DiffHeader: NSView {
         super.init(frame: frame)
         toggle.isBordered = false
         toggle.imagePosition = .imageLeading
-        toggle.imageHugsTitle = true
+        toggle.imageHugsTitle = false
+        toggle.alignment = .left
         // Folders truncate from the left so the file name itself stays visible.
         (toggle.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingHead
         toggle.font = .systemFont(ofSize: 12, weight: .regular)
@@ -949,7 +1396,7 @@ private final class DiffHeader: NSView {
         fileButton.target = self
         fileButton.action = #selector(showFile)
         fileButton.toolTip = "Open full file"
-        stats.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+        stats.font = CodeTheme.font(size: CodeTheme.fileActionSize)
         viewedButton.target = self
         viewedButton.action = #selector(toggleViewed)
         viewedButton.toolTip = "Mark this file as viewed on GitHub"
@@ -957,7 +1404,7 @@ private final class DiffHeader: NSView {
         commentButton.action = #selector(commentOnFile)
         commentButton.toolTip = "Comment on this file. For a line comment, select diff rows and Control-click."
         actionDivider.wantsLayer = true
-        actionDivider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.1).cgColor
+        actionDivider.layer?.backgroundColor = CodeTheme.headerRule.cgColor
         for view in [toggle, stats, fileButton, commentButton, actionDivider, viewedButton] { addSubview(view) }
     }
     required init?(coder: NSCoder) { nil }
@@ -1010,27 +1457,35 @@ private final class DiffHeader: NSView {
         let available = max(0, right - 10 - (start + 8))
         // The collapse target spans the full row height.
         toggle.frame = NSRect(x: start + 8, y: 0,
-                              width: min(available, toggle.intrinsicContentSize.width), height: bounds.height)
+                              width: min(available, toggle.intrinsicContentSize.width + 2), height: bounds.height)
     }
 
     func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int) {
         needsLayout = true
-        let slash = path.lastIndex(of: "/").map { path.index(after: $0) } ?? path.startIndex
-        let title = NSMutableAttributedString(string: " " + path[..<slash], attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(Ink.dim)])
-        title.append(NSAttributedString(string: String(path[slash...]), attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(Ink.text)]))
-        toggle.attributedTitle = title
         toggle.setAccessibilityLabel(path)
         toggle.setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
-        let symbol = NSImage(systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
-                             accessibilityDescription: collapsed ? "Expand" : "Collapse")
-        toggle.image = symbol?.withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+        toggle.image = (collapsed ? DiffIcon.right : .down).image(size: 16, ink: 0xA1A1A1)
+        let (icon, color): (DiffIcon, UInt32) = switch status {
+        case "added": (.added, 0x07C480)
+        case "removed": (.removed, 0xFF2E3F)
+        case "renamed": (.renamed, 0x3569A6)
+        default: (.modified, 0x3569A6)
+        }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: CodeTheme.fileLabelSize), .foregroundColor: CodeTheme.headerText,
+        ]
+        let iconAttachment = NSTextAttachment()
+        iconAttachment.image = icon.image(size: 16, ink: color)
+        iconAttachment.bounds = NSRect(x: 0, y: -3, width: 16, height: 16)
+        let title = NSMutableAttributedString(string: "   ", attributes: attributes)
+        title.append(NSAttributedString(attachment: iconAttachment))
+        title.append(NSAttributedString(string: "  " + path, attributes: attributes))
+        toggle.attributedTitle = title
         toggle.toolTip = (collapsed ? "Expand " : "Collapse ") + path
         toggle.setAccessibilityHelp(status.capitalized)
-        let counts = NSMutableAttributedString(string: "+\(additions)", attributes: [.foregroundColor: CodeTheme.additionNumber])
-        counts.append(NSAttributedString(string: " −\(deletions)", attributes: [.foregroundColor: CodeTheme.deletionNumber]))
-        counts.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+        let counts = NSMutableAttributedString(string: "+\(additions)", attributes: [.foregroundColor: CodeTheme.additionStat])
+        counts.append(NSAttributedString(string: " −\(deletions)", attributes: [.foregroundColor: CodeTheme.deletionStat]))
+        counts.addAttribute(.font, value: CodeTheme.font(size: CodeTheme.fileActionSize),
                             range: NSRange(location: 0, length: counts.length))
         stats.attributedStringValue = counts
     }
@@ -1043,11 +1498,8 @@ private final class DiffHeader: NSView {
 /// A small rounded AppKit button that matches the SwiftUI controls. It draws itself (no extra
 /// layers) because it lives in floating table rows that are redrawn while scrolling.
 final class ChipButton: NSButton {
-    private let symbol: String
+    private let symbol: DiffIcon
     private let toggles: Bool
-    /// Quiet chips have no fill or border at rest, so a row repeated for every file
-    /// does not compete with the code. They keep the same hit area.
-    private let quiet: Bool
     /// Icon only; the title moves to the tooltip and accessibility label.
     var compact = false {
         didSet { if compact != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } }
@@ -1055,10 +1507,9 @@ final class ChipButton: NSButton {
     private var hovered = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
-    init(title: String, symbol: String, toggles: Bool = false, quiet: Bool = false, accessibilityName: String? = nil) {
+    init(title: String, symbol: DiffIcon, toggles: Bool = false, accessibilityName: String? = nil) {
         self.symbol = symbol
         self.toggles = toggles
-        self.quiet = quiet
         super.init(frame: .zero)
         self.title = title
         isBordered = false
@@ -1073,21 +1524,15 @@ final class ChipButton: NSButton {
     private var on: Bool { toggles && state == .on }
 
     private var label: NSAttributedString {
-        NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+        NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: CodeTheme.fileActionSize),
                                                        .foregroundColor: tint])
     }
     private var tint: NSColor {
-        if on { return NSColor(Ink.green) }
-        return hovered && isEnabled ? NSColor(Ink.text) : NSColor(Ink.dim)
+        if on { return CodeTheme.additionStat }
+        return hovered && isEnabled ? CodeTheme.headerText : CodeTheme.mutedText
     }
-    private var icon: NSImage? {
-        NSImage(systemSymbolName: on ? "checkmark.circle.fill" : symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: compact ? 10.5 : 10, weight: .semibold))
-    }
-
     override var intrinsicContentSize: NSSize {
-        // The whole 24-point row height is clickable; the drawn chip is 20 points tall.
-        compact ? NSSize(width: 24, height: 24) : NSSize(width: ceil(label.size().width) + 14 + 5 + 16, height: 24)
+        compact ? NSSize(width: 28, height: 24) : NSSize(width: ceil(label.size().width) + 36, height: 24)
     }
 
     override func updateTrackingAreas() {
@@ -1101,31 +1546,27 @@ final class ChipButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 2.5), xRadius: Radius.chip, yRadius: Radius.chip)
-        let resting = quiet && !hovered && !isHighlighted
-        let base: NSColor = on ? NSColor(Ink.green).withAlphaComponent(0.13)
-            : NSColor.white.withAlphaComponent(isHighlighted ? 0.12 : (hovered && isEnabled ? 0.085 : (quiet ? 0 : 0.045)))
-        base.setFill()
-        shape.fill()
-        if !resting {
-            (on ? NSColor(Ink.green).withAlphaComponent(0.3) : NSColor.white.withAlphaComponent(0.09)).setStroke()
-            shape.lineWidth = 1
-            shape.stroke()
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0), xRadius: 6, yRadius: 6)
+        if hovered && isEnabled || isHighlighted {
+            NSColor.white.withAlphaComponent(isHighlighted ? 0.10 : 0.04).setFill()
+            shape.fill()
         }
         let alpha: CGFloat = isEnabled ? 1 : 0.4
-        var x: CGFloat = compact ? ((bounds.width - (icon?.size.width ?? 0)) / 2).rounded() : 8
-        if let icon {
-            let tinted = NSImage(size: icon.size, flipped: false) { rect in
-                icon.draw(in: rect)
-                self.tint.set()
-                rect.fill(using: .sourceAtop)
-                return true
-            }
-            let y = ((bounds.height - icon.size.height) / 2).rounded()
-            tinted.draw(in: NSRect(x: x, y: y, width: icon.size.width, height: icon.size.height),
-                        from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
-            x += icon.size.width + 5
+        var x: CGFloat = compact ? (bounds.width - 16) / 2 : 8
+        let iconRect = NSRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        if toggles {
+            let box = NSBezierPath(roundedRect: iconRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+            (on ? CodeTheme.color(0x0D281E) : CodeTheme.color(0x090909)).setFill()
+            box.fill()
+            (on ? CodeTheme.additionNumber : CodeTheme.color(0x252525)).setStroke()
+            box.stroke()
         }
+        if !toggles || on {
+            symbol.image(size: toggles ? 12 : 14, ink: on ? 0x00D492 : hovered && isEnabled ? 0xF5F5F5 : 0xA1A1A1)
+                .draw(in: iconRect.insetBy(dx: toggles ? 2 : 1, dy: toggles ? 2 : 1), from: .zero,
+                      operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
+        }
+        x += 22
         guard !compact else { return }
         let text = label
         let size = text.size()

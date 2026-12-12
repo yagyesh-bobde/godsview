@@ -1,62 +1,92 @@
 import AppKit
 
-/// A small lexical pass for common source files. Large blobs go directly to TextKit.
+/// A lightweight lexical pass using the Pierre Dark colors from T3 Code.
 enum CodeColors {
-    private static let extensions: Set<String> = [
-        "swift", "js", "jsx", "mjs", "ts", "tsx", "java", "kt", "go", "rs", "c", "h", "cpp", "cs", "json",
+    private static let codeExtensions: Set<String> = [
+        "swift", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "java", "kt", "go", "rs", "c", "h", "cpp", "cs", "json",
     ]
-    /// Languages whose comments start with #.
+    private static let scriptExtensions: Set<String> = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
     private static let hashExtensions: Set<String> = ["py", "rb", "sh", "bash", "zsh", "yaml", "yml", "toml"]
-    private static let hashTokens = try! NSRegularExpression(pattern:
-        ##"((?<![\w$])#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b(and|as|class|def|elif|else|end|false|for|from|if|import|in|is|lambda|module|nil|none|None|not|null|or|pass|require|return|self|then|true|True|False|while|yield|yes|no)\b|\b([A-Z][A-Za-z0-9_]+)\b|\b(\d+(?:\.\d+)?)\b"##)
-    private static let tokens = try! NSRegularExpression(pattern:
-        ##"(//[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b(actor|as|async|await|break|case|catch|class|const|continue|default|defer|else|enum|export|extends|false|final|fn|for|from|func|function|guard|if|impl|import|in|interface|let|match|new|nil|null|override|private|public|return|self|static|struct|switch|throw|throws|trait|true|try|type|var|while)\b|\b([A-Z][A-Za-z0-9_]+)\b|\b(\d+(?:\.\d+)?)\b"##)
-    /// T3 Code's dark palette, measured from its diff: orange keys and keywords, green strings,
-    /// cyan numbers, grey comments. All stay ≥ 4.5:1 on the black and tinted rows.
-    private static let comment = NSColor(white: 0.56, alpha: 1)
-    private static let literal = NSColor(srgbRed: 0.40, green: 0.80, blue: 0.47, alpha: 1)
-    private static let keyword = NSColor(srgbRed: 1.0, green: 0.52, blue: 0.37, alpha: 1)
-    private static let typeName = NSColor(srgbRed: 0.47, green: 0.75, blue: 0.95, alpha: 1)
-    private static let number = NSColor(srgbRed: 0.37, green: 0.73, blue: 0.86, alpha: 1)
-    /// YAML mapping keys, which T3 tints like keywords.
-    private static let yamlKeys = try! NSRegularExpression(pattern: #"^[ \t-]*([A-Za-z_][\w.-]*)[ \t]*:(?=\s|$)"#,
-                                                           options: .anchorsMatchLines)
+    private static let markdownExtensions: Set<String> = ["md", "markdown", "mdx"]
 
-    /// Markdown docs are common in reviews: tint headings, `code` spans and **bold** text.
-    private static let markdown = try! NSRegularExpression(pattern: #"((?:^|(?<=\s))#{1,6}\s+[^\n]+)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)"#)
-    private static let emphasis = NSColor(white: 0.97, alpha: 1)
+    private static let comment = CodeTheme.color(0x737373)
+    private static let literal = CodeTheme.color(0x5ECC71)
+    private static let keyword = CodeTheme.color(0xFF678D)
+    private static let typeName = CodeTheme.color(0xD568EA)
+    private static let number = CodeTheme.color(0x68CDF2)
+    private static let constant = CodeTheme.color(0xFFD452)
+    private static let identifier = CodeTheme.color(0xFFA359)
+    private static let function = CodeTheme.color(0x9D6AFB)
+    private static let punctuation = CodeTheme.color(0x636363)
+    private static let operation = CodeTheme.color(0x08C0EF)
+    private static let heading = CodeTheme.color(0xFF855E)
+
+    private struct Rules {
+        let expression: NSRegularExpression
+        let colors: [NSColor]
+
+        init(_ tokens: [(String, NSColor)]) {
+            expression = try! NSRegularExpression(pattern: tokens.map { "(" + $0.0 + ")" }.joined(separator: "|"),
+                                                  options: .anchorsMatchLines)
+            colors = tokens.map(\.1)
+        }
+
+        func apply(to content: NSMutableAttributedString, in searchRange: NSRange) {
+            expression.enumerateMatches(in: content.string, options: [.withTransparentBounds, .withoutAnchoringBounds], range: searchRange) { match, _, _ in
+                guard let match, let index = colors.indices.first(where: { match.range(at: $0 + 1).location != NSNotFound }) else { return }
+                content.addAttribute(.foregroundColor, value: colors[index], range: match.range)
+            }
+        }
+    }
+
+    private static let stringPattern = ##""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"##
+    private static let numberPattern = #"\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b"#
+    private static let uppercaseName = #"\b[A-Z][A-Za-z0-9_]*\b"#
+    private static let codeComment = #"//[^\n]*|/\*[\s\S]*?(?:\*/|\z)"#
+    private static let codeKeywords = #"\b(?:actor|as|async|await|break|case|catch|class|const|continue|default|defer|else|enum|export|extends|final|fn|for|from|func|function|guard|if|impl|import|in|interface|let|match|new|override|private|public|return|self|static|struct|switch|throw|throws|trait|try|type|var|while)\b"#
+    private static let code = Rules([
+        (codeComment, comment), (stringPattern, literal), (codeKeywords, keyword),
+        (#"\b(?:false|true)\b"#, number), (#"\b(?:nil|null)\b"#, constant),
+        (uppercaseName, typeName), (numberPattern, number),
+    ])
+    private static let script = Rules([
+        (codeComment, comment), (stringPattern + #"|`(?:\\.|[^`\\\n])*`"#, literal),
+        (#"\btype(?=\s*\{)"#, identifier),
+        (#"\b(?:number|string|boolean|unknown|any|never|void|bigint|symbol|object|undefined)\b"#, typeName),
+        (codeKeywords, keyword), (#"\b(?:true|false)\b"#, number), (#"\bnull\b|(?<!\.)\b[A-Z][A-Z0-9_]{1,}\b"#, constant),
+        (numberPattern, number), (#"(?<=\.)[A-Z][\w$]*"#, identifier), (uppercaseName, typeName),
+        (#"[a-z_$][\w$]*(?=\s*(?:\(|=>))"#, function),
+        (#"[a-z_$][\w$]*"#, identifier),
+        (#"\?\.?|:(?=\s*(?:number|string|boolean)\b)"#, keyword),
+        (#"[=<>!&|+*/%~-]"#, operation), (#"[\[\]{}(),;.:]"#, punctuation),
+    ])
+    private static let hash = Rules([
+        (##"(?<![\w$])#[^\n]*"##, comment), (stringPattern, literal),
+        (#"\b(?:and|as|class|def|elif|else|end|for|from|if|import|in|is|lambda|module|not|or|pass|require|return|self|then|while|yield)\b"#, keyword),
+        (#"\b(?:true|false|True|False|yes|no)\b"#, number), (#"\b(?:nil|none|None|null)\b"#, constant),
+        (uppercaseName, typeName), (numberPattern, number),
+    ])
+    private static let yaml = Rules([(#"[A-Za-z_][\w.-]*(?=[ \t]*:(?:\s|$))"#, identifier)])
+    private static let markdown = Rules([
+        (##"(?<!\S)#{1,6}(?=\s)"##, function),
+        (##"(?<=#)\s+[^\n]+"##, heading),
+        (#"`+[^`\n]+`+"#, literal), (#"\*\*[^*\n]+\*\*"#, constant),
+        (#"\||(?<!\S)[+*-](?=\s)"#, punctuation),
+    ])
 
     static func apply(to content: NSMutableAttributedString, path: String, startOffset: Int = 0) {
-        guard startOffset <= content.length else { return }
-        let searchRange = NSRange(location: startOffset, length: content.length - startOffset)
+        guard content.length < 512_000, startOffset <= content.length else { return }
+        let range = NSRange(location: startOffset, length: content.length - startOffset)
         let ext = (path as NSString).pathExtension.lowercased()
-        if content.length < 512_000, ext == "md" || ext == "markdown" || ext == "mdx" {
-            markdown.enumerateMatches(in: content.string, range: searchRange) { match, _, _ in
-                guard let match else { return }
-                let color: NSColor = match.range(at: 1).location != NSNotFound ? keyword
-                    : (match.range(at: 2).location != NSNotFound ? literal : emphasis)
-                content.addAttribute(.foregroundColor, value: color, range: match.range)
-            }
-            return
-        }
-        let hash = hashExtensions.contains(ext)
-        guard content.length < 512_000, hash || extensions.contains(ext) else { return }
-        let source = content.string
-        if ext == "yaml" || ext == "yml" {
-            yamlKeys.enumerateMatches(in: source, range: searchRange) { match, _, _ in
-                guard let range = match?.range(at: 1), range.location != NSNotFound else { return }
-                content.addAttribute(.foregroundColor, value: keyword, range: range)
-            }
-        }
-        (hash ? hashTokens : tokens).enumerateMatches(in: source, range: searchRange) { match, _, _ in
-            guard let match else { return }
-            let color: NSColor
-            if match.range(at: 1).location != NSNotFound { color = comment }
-            else if match.range(at: 2).location != NSNotFound { color = literal }
-            else if match.range(at: 3).location != NSNotFound { color = keyword }
-            else if match.range(at: 4).location != NSNotFound { color = typeName }
-            else { color = number }
-            content.addAttribute(.foregroundColor, value: color, range: match.range)
+        if markdownExtensions.contains(ext) {
+            markdown.apply(to: content, in: range)
+        } else if scriptExtensions.contains(ext) {
+            script.apply(to: content, in: range)
+        } else if codeExtensions.contains(ext) {
+            code.apply(to: content, in: range)
+        } else if hashExtensions.contains(ext) {
+            if ext == "yaml" || ext == "yml" { yaml.apply(to: content, in: range) }
+            hash.apply(to: content, in: range)
         }
     }
 }

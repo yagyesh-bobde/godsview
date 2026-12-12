@@ -16,6 +16,7 @@ struct WorkspaceNavigation: Codable {
     let sidebar: Bool
     let filter: String
     let folded: Set<String>
+    let expanded: Set<String>?
     let headerCollapsed: Bool
     let automaticallyFoldHeader: Bool
 
@@ -33,7 +34,8 @@ struct WorkspaceNavigation: Codable {
         singleFile = review.singleFile || store.focusingFile
         tree = store.focusingFile ? store.focusTreeVisible : review.showTree
         filter = review.filter
-        folded = review.collapsedFiles
+        folded = Set(review.fileFolds.keys.filter { review.fileFolds[$0] == true })
+        expanded = Set(review.fileFolds.keys.filter { review.fileFolds[$0] == false })
         headerCollapsed = review.headerCollapsed
         automaticallyFoldHeader = review.automaticallyFoldHeader
     }
@@ -56,7 +58,8 @@ struct WorkspaceNavigation: Codable {
         review.singleFile = singleFile
         review.showTree = tree
         review.filter = filter
-        review.collapsedFiles = folded
+        review.fileFolds = folded.reduce(into: [:]) { $0[$1] = true }
+        for path in expanded ?? [] { review.fileFolds[path] = false }
         review.headerCollapsed = headerCollapsed
         review.automaticallyFoldHeader = automaticallyFoldHeader
     }

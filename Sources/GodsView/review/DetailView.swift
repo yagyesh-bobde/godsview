@@ -6,8 +6,13 @@ struct DetailView: View {
     let store: Workspace
     @State private var reload = 0
     @State private var posted = false
-    @State private var metadataWidths: [Int: CGFloat] = [:]
-    @State private var metadataAvailable: CGFloat = .infinity
+    @State private var comments: [DiscussionComment]?
+    @State private var checks: [PullRequestCheck]?
+    @State private var commentsError: String?
+    @State private var checksError: String?
+    @State private var retries = 0
+    @State private var timelineNewestFirst = true
+    @State private var compactActivityHeader = false
 
     private var pr: PullRequest { item.pr }
     let toggleFullScreen: () -> Void
@@ -23,24 +28,36 @@ struct DetailView: View {
                 // while the file tree and T3 run the full height beside it and never move.
                 CodeReviewView(item: item, store: store, toggleFullScreen: toggleFullScreen) {
                     if !store.focusingFile {
-                        VStack(spacing: 0) {
-                            codeMetadata
-                            tabBar
-                        }.foldAway(review.headerCollapsed)
+                        reviewChrome(scrolling: true)
                     }
                 }
                 .transition(.opacity)
             } else {
-                tabBar
+                reviewChrome(scrolling: false)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        // The scroll view keeps its identity; only its page cross-fades.
-                        if review.tab == .summary { overview.transition(.opacity) }
-                        else { DiscussionView(item: item, store: store, reload: reload).transition(.opacity) }
-                    }.frame(maxWidth: 744, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 28)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .transition(.opacity)
+                    Group {
+                        if review.tab == .summary { overview }
+                        else {
+                            ReviewTimeline(item: item, commits: review.commits, comments: comments ?? [],
+                                           newestFirst: timelineNewestFirst) { commit in
+                                review.tab = .code
+                                review.selectCommit(commit.oid)
+                            }
+                            .frame(maxWidth: 790)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .onGeometryChange(for: Bool.self) {
+                        $0.frame(in: .named("review activity")).minY < -72
+                    } action: { compactActivityHeader = $0 }
+                }
+                .coordinateSpace(name: "review activity")
+                .id(review.tab)
+                .onChange(of: review.tab) { compactActivityHeader = false }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .transition(.opacity)
             }
         }
         // Keyed on state, so the toolbar button, ⌘ shortcuts and the diff scrolling past
@@ -51,6 +68,12 @@ struct DetailView: View {
         .background(Ink.detail)
         .task(id: "\(item.pr.diffRevision)/\(review.retry)") { await review.loadCommits(item, client: store.client) }
         .task(id: "\(item.pr.diffRevision)/\(review.commit ?? "all")/\(review.retry)") { await review.loadFiles(item, client: store.client) }
+        .task(id: "\(item.id)/\(item.pr.updatedAt.timeIntervalSinceReferenceDate)/\(reload)/\(retries)") {
+            if comments == nil { comments = await store.disk?.conversation(item.id) }
+            async let loadedComments: () = loadComments()
+            async let loadedChecks: () = loadChecks()
+            _ = await (loadedComments, loadedChecks)
+        }
         .sheet(item: $review.fileComment) { target in
             CommentSheet(item: item, client: store.client, target: target) { posted = true }
         }
@@ -58,7 +81,7 @@ struct DetailView: View {
             switch sheet {
             case .comment:
                 CommentSheet(item: item, client: store.client) {
-                    review.tab = .discussion
+                    if review.tab == .code { review.tab = .summary }
                     reload += 1
                     posted = true
                 }
@@ -73,134 +96,114 @@ struct DetailView: View {
         }
     }
 
-    private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(ReviewTab.allCases, id: \.self) { tab in
-                ReviewTabButton(tab: tab, count: tab == .code ? pr.changedFiles : nil, selected: review.tab == tab,
-                                indicator: tabIndicator) { review.tab = tab }
-                    .fixedSize()
+    private func reviewChrome(scrolling: Bool) -> some View {
+        VStack(spacing: 0) {
+            if review.headerCollapsed || (!scrolling && compactActivityHeader) {
+                ReviewHeader(item: item, store: store, compact: true)
+            } else {
+                ReviewHeader(item: item, store: store, compact: false)
+                    .overlay(alignment: .bottom) {
+                        if scrolling {
+                            CompactReviewOverlay(item: item, store: store)
+                        }
+                    }
             }
-            Spacer(minLength: 4)
-            if review.tab != .code {
-                ViewThatFits(in: .horizontal) {
-                    ReviewDecisionButtons(item: item, review: review, decisionDisplay: .full)
-                    ReviewDecisionButtons(item: item, review: review, decisionDisplay: .short)
+            tabBar
+        }.background(.black)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                ForEach(ReviewTab.allCases, id: \.self) { tab in
+                    ReviewTabButton(tab: tab, count: tab == .code ? pr.changedFiles : nil, selected: review.tab == tab,
+                                    indicator: tabIndicator) { review.tab = tab }
+                        .fixedSize()
                 }
             }
-        }.padding(.horizontal, 12)
-            .headerRow(.navigation)
-    }
-
-    /// Details yield in a deliberate order as the pane narrows: first the review badge
-    /// shortens, then the source branch shortens while keeping the author's full name and
-    /// target branch readable, and only at very narrow widths does the author collapse to an
-    /// avatar. The 30-point actions always stay stable.
-    private static let metadataVariants: [(author: AuthorDisplay, branchWidth: CGFloat?, decision: ReviewDecisionDisplay)] = [
-        (.full, nil, .full), (.full, nil, .short), (.full, 155, .short), (.full, 120, .short),
-        (.full, 92, .short), (.full, 68, .short), (.avatar, 100, .short), (.avatar, 68, .short),
-        (.hidden, 56, .icon),
-    ]
-
-    /// Picks the first variant that fits, like `ViewThatFits`, but from widths measured once by
-    /// hidden copies that stay mounted. `ViewThatFits` rebuilt every variant on each layout
-    /// pass, so folding the header while scrolling stalled for half a second.
-    private var codeMetadata: some View {
-        let variants = Self.metadataVariants
-        let chosen = variants.indices.first { (metadataWidths[$0] ?? 0) <= metadataAvailable } ?? variants.count - 1
-        let variant = variants[chosen]
-        return metadataRow(author: variant.author, branchWidth: variant.branchWidth, decision: variant.decision)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataAvailable = $0 }
-            .background(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    ForEach(variants.indices, id: \.self) { index in
-                        let variant = variants[index]
-                        metadataRow(author: variant.author, branchWidth: variant.branchWidth, decision: variant.decision)
-                            .fixedSize()
-                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidths[index] = $0 }
-                    }
-                }.hidden().allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .padding(.horizontal, 12)
-            .headerRow(.context, rule: false)
-    }
-
-    private func metadataRow(author: AuthorDisplay, branchWidth: CGFloat?,
-                             decision: ReviewDecisionDisplay) -> some View {
-        HStack(spacing: 8) {
-            metadataDetails(author: author, branchWidth: branchWidth)
-            Spacer(minLength: 6)
-            ReviewDecisionButtons(item: item, review: review, decisionDisplay: decision)
-        }
-    }
-
-    private enum AuthorDisplay { case full, avatar, hidden }
-
-    private func metadataDetails(author: AuthorDisplay, branchWidth: CGFloat?) -> some View {
-        HStack(spacing: 8) {
-            StatePill(text: pr.stateLabel, color: pr.stateColor, symbol: pr.stateSymbol).fixedSize()
-            Text("#\(pr.number)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.text)
-                .fixedSize()
-            if author != .hidden {
-                let login = pr.author?.login ?? "Deleted user"
+            .padding(2)
+            .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+            Spacer(minLength: 4)
+            if review.tab == .summary, let checks, !checks.isEmpty {
                 HStack(spacing: 5) {
-                    Avatar(login: pr.author?.login ?? "?", size: 18)
-                    if author == .full { Text(login).lineLimit(1).foregroundStyle(Ink.prose) }
-                }.fixedSize().help(login).accessibilityElement(children: .ignore).accessibilityLabel("Author " + login)
+                    Image(systemName: checks.allSatisfy(\.passed) ? "checkmark.circle" : "circle.dashed")
+                        .foregroundStyle(checks.contains(where: \.failed) ? Ink.red : Ink.green)
+                    Text("\(checks.filter(\.passed).count) of \(checks.count) passing")
+                }.font(.system(size: 12)).foregroundStyle(Ink.dim)
+            } else if review.tab == .discussion {
+                let count = comments?.count ?? 0
+                let commits = review.commits.count
+                Text("\(count) \(count == 1 ? "comment" : "comments") · \(commits) \(commits == 1 ? "commit" : "commits")")
+                    .font(.system(size: 11)).foregroundStyle(Ink.dim)
+                Button {
+                    timelineNewestFirst.toggle()
+                } label: {
+                    Label(timelineNewestFirst ? "Newest first" : "Oldest first", systemImage: "arrow.up.arrow.down")
+                }.buttonStyle(ReviewButtonStyle())
             }
-            MetaChip(filled: false) {
-                Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
-                Text(pr.headRefName).lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.prose)
-                    .frame(maxWidth: branchWidth)
-                Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
-                Text(pr.baseRefName).lineLimit(1).foregroundStyle(Ink.prose).fixedSize()
-            }.font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                .help("\(pr.headRefName) → \(pr.baseRefName)")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Branch \(pr.headRefName) into \(pr.baseRefName)")
-        }.font(.system(size: 12.5)).foregroundStyle(Ink.dim)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: WorkspaceHeaderRow.navigation.rawValue)
+        .overlay(alignment: .bottom) { Color(nsColor: CodeTheme.headerRule).frame(height: 1) }
     }
 
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 8) {
-                StatePill(text: pr.stateLabel, color: pr.stateColor, symbol: pr.stateSymbol)
-                Text(pr.repository.nameWithOwner).lineLimit(1).truncationMode(.middle)
-                Text("#\(pr.number)").font(.system(size: 12, weight: .medium, design: .monospaced))
-                Spacer()
-            }.font(.system(size: 12.5)).foregroundStyle(Ink.dim)
-            Text(pr.title)
-                .font(.system(size: 26, weight: .semibold))
-                .tracking(-0.35)
-                .lineSpacing(2)
-                .textSelection(.enabled)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    Avatar(login: pr.author?.login ?? "?", size: 22)
-                    Text(pr.author?.login ?? "Deleted user").fontWeight(.semibold).foregroundStyle(Ink.text)
-                    Text("· Updated " + pr.updatedAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Ink.dim)
-                }
-                MetaChip(filled: false) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold))
-                    Text(pr.headRefName).lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.prose)
-                    Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
-                    Text(pr.baseRefName).lineLimit(1).foregroundStyle(Ink.prose)
-                }.font(.system(size: 11.5, weight: .medium, design: .monospaced)).textSelection(.enabled)
-            }.font(.callout)
-            ChangedFilesCard(count: pr.changedFiles, additions: pr.additions, deletions: pr.deletions) {
-                review.tab = .code
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                let reviewers = pr.reviewRequests?.nodes.compactMap { $0.requestedReviewer?.login ?? $0.requestedReviewer?.name } ?? []
+                if pr.reviewRequests != nil { summaryMetadata("Reviewers", icon: "person.2", values: reviewers) }
+                summaryMetadata("Labels", icon: "tag", values: pr.labels.nodes.map(\.name))
             }
-            if !pr.labels.nodes.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(pr.labels.nodes, id: \.name) { label in
-                        MetaChip(tint: Ink.purple) { Image(systemName: "tag").font(.system(size: 9.5, weight: .semibold)); Text(label.name) }
-                    }
-                }
-            }
-            LinkedIssuesView(pr: pr)
-            WorkspaceRule()
             PullRequestDescription(item: item, store: store)
+            LinkedIssuesView(pr: pr)
+            ReviewChecksList(checks: checks, error: checksError) { retries += 1 }
+            ReviewConversation(item: item, comments: comments, error: commentsError, store: store) { retries += 1 }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summaryMetadata(_ title: String, icon: String, values: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Label(title, systemImage: icon).foregroundStyle(Ink.dim).frame(width: 86, alignment: .leading)
+            Text(values.isEmpty ? "None" : values.joined(separator: ", "))
+                .foregroundStyle(values.isEmpty ? Ink.faint : Ink.prose)
+        }.font(.system(size: 12))
+    }
+
+    private func loadComments() async {
+        commentsError = nil
+        do {
+            let result = try await store.client.discussion(on: item)
+            guard !Task.isCancelled else { return }
+            comments = result
+            await store.disk?.store(result, on: item.id)
+        } catch {
+            if !Task.isCancelled { commentsError = error.localizedDescription }
         }
+    }
+
+    private func loadChecks() async {
+        checksError = nil
+        do {
+            let result = try await store.client.checks(on: item)
+            guard !Task.isCancelled else { return }
+            checks = result
+        } catch {
+            if !Task.isCancelled { checksError = error.localizedDescription }
+        }
+    }
+}
+
+private struct CompactReviewOverlay: View {
+    let item: InboxItem
+    let store: Workspace
+
+    var body: some View {
+        let scroll = store.review.headerScroll
+        let distance = ReviewHeader.expandedHeight - ReviewHeader.compactHeight
+        ReviewHeader(item: item, store: store, compact: true)
+            .opacity(scroll >= distance - 3 ? 1 : 0)
+            .allowsHitTesting(scroll >= distance - 3)
+            .accessibilityHidden(scroll < distance - 3)
     }
 }
 
@@ -212,6 +215,7 @@ private struct PullRequestDescription: View {
     @State private var saved: String?
     @State private var draft: String?
     @State private var previewing = false
+    @State private var isExpanded = true
     @State private var saving = false
     @State private var error: String?
 
@@ -221,21 +225,28 @@ private struct PullRequestDescription: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("Description").font(.system(size: 17, weight: .semibold)).tracking(-0.2)
+                Button { isExpanded.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Text("Description")
+                        (isExpanded ? DiffIcon.down : .right).label(size: 12)
+                    }
+                }.buttonStyle(ReviewButtonStyle())
                 Spacer(minLength: 8)
-                if draft == nil {
+                if draft == nil, isExpanded {
                     Button { draft = current; previewing = false; error = nil } label: { Label("Edit", systemImage: "pencil") }
-                        .buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
+                        .buttonStyle(ReviewButtonStyle())
                         .help("Edit the description on GitHub as \(item.account)")
                         .accessibilityLabel("Edit description")
                 }
             }
-            if let draft {
-                editor(draft)
-            } else if current.isEmpty {
-                Text("No description provided.").font(.callout).foregroundStyle(Ink.dim)
-            } else {
-                MarkdownBody(source: current, url: pr.url)
+            if isExpanded {
+                if let draft {
+                    editor(draft)
+                } else if current.isEmpty {
+                    Text("No description provided.").font(.callout).foregroundStyle(Ink.dim)
+                } else {
+                    MarkdownBody(source: current, url: pr.url)
+                }
             }
         }
         .onChange(of: pr.updatedAt) { saved = nil }
@@ -305,117 +316,6 @@ private struct PullRequestDescription: View {
     }
 }
 
-private struct ChangedFilesCard: View {
-    let count: Int
-    let additions: Int
-    let deletions: Int
-    let action: () -> Void
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(hovered ? Ink.text : Ink.dim)
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.chip + 1, style: .continuous))
-                Text("\(count) changed files").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Ink.text)
-                DiffStat(additions: additions, deletions: deletions)
-                Spacer()
-                HStack(spacing: 4) {
-                    Text("Review diff").font(.system(size: 12, weight: .medium))
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                }.foregroundStyle(hovered ? Ink.text : Ink.dim)
-            }
-            .padding(.horizontal, 12).frame(height: 50)
-            .background(hovered ? Color.white.opacity(0.085) : Ink.raised, in: shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(hovered ? 0.16 : 0.1)))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .help("Review changed files")
-    }
-}
-
-private struct DiscussionView: View {
-    let item: InboxItem
-    let store: Workspace
-    let reload: Int
-    @State private var comments: [DiscussionComment]?
-    @State private var error: String?
-    @State private var attempts = 0
-
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Text("Discussion").font(.system(size: 20, weight: .semibold)).tracking(-0.2)
-                if let comments {
-                    Text("\(comments.count)").font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Ink.dim).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 19)
-                        .background(Color.white.opacity(0.06), in: Capsule())
-                }
-                Spacer()
-                Link(destination: item.pr.url) {
-                    Label("Open on GitHub", systemImage: "arrow.up.right")
-                }.buttonStyle(ActionButtonStyle(kind: .ghost, height: ControlSize.small))
-                Button { store.review.sheet = .comment } label: {
-                    Label("Comment", systemImage: "text.bubble")
-                }.buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
-            }
-            WorkspaceRule()
-            if let error {
-                HStack { Text(error).lineLimit(2).help(error); Button("Retry") { attempts += 1 } }
-                    .font(.caption).foregroundStyle(Ink.dim)
-            }
-            if let comments {
-                if comments.isEmpty { Text("No conversation comments yet.").foregroundStyle(Ink.dim).padding(.top, 4) }
-                ForEach(comments) { comment in
-                    let login = comment.author?.login ?? "Deleted user"
-                    let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 8) {
-                            Avatar(login: login, size: 22)
-                            Text(login).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
-                            if comment.author?.login != nil && comment.author?.login == item.pr.author?.login {
-                                StatePill(text: "Author", color: Ink.dim)
-                            }
-                            Spacer(minLength: 6)
-                            Text(comment.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.system(size: 11.5)).foregroundStyle(Ink.faint)
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color.white.opacity(0.025))
-                        WorkspaceRule()
-                        MarkdownBody(source: comment.body ?? comment.bodyText, url: item.pr.url)
-                            .padding(.horizontal, 14).padding(.vertical, 12)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Ink.surface, in: shape)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(Color.white.opacity(0.08)))
-                }
-                if comments.count == 20 { Link("View full conversation on GitHub", destination: item.pr.url) }
-            } else if error == nil { ProgressView("Loading discussion…").controlSize(.small) }
-        }.task(id: "\(reload)/\(attempts)/\(item.pr.updatedAt.timeIntervalSinceReferenceDate)") {
-            error = nil
-            if comments == nil { comments = await store.disk?.conversation(item.id) }
-            do {
-                let result = try await store.client.discussion(on: item)
-                guard !Task.isCancelled else { return }
-                comments = result
-                await store.disk?.store(result, on: item.id)
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
-    }
-}
-
 private struct CommentSheet: View {
     let item: InboxItem
     let client: GitHubClient
@@ -464,7 +364,7 @@ private struct CommentSheet: View {
                         catch { self.error = error.localizedDescription }
                     }
                 }.disabled(posting || bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .buttonStyle(ActionButtonStyle(kind: .primary(Ink.blue), height: ControlSize.large))
+                    .buttonStyle(ReviewButtonStyle(tone: .primary))
                     .keyboardShortcut(.return, modifiers: .command)
             }
         }.padding(24).frame(width: 465).background(Ink.detail).preferredColorScheme(.dark).interactiveDismissDisabled(posting)
@@ -480,47 +380,24 @@ private struct ReviewTabButton: View {
     let action: () -> Void
     @State private var hovered = false
 
-    private var symbol: String {
-        switch tab {
-        case .summary: "list.bullet.rectangle"
-        case .discussion: "bubble.left.and.bubble.right"
-        case .code: "chevron.left.forwardslash.chevron.right"
-        }
-    }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6)
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(selected ? Ink.text : Ink.faint)
-                Text(tab.rawValue)
-                if let count {
-                    Text("\(count)").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(selected ? Ink.text : Ink.dim)
-                        .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 17)
-                        .background(Color.white.opacity(selected ? 0.12 : 0.06), in: Capsule())
+            Text(tab == .discussion ? "Timeline" : tab.rawValue)
+                .font(.system(size: CodeTheme.fileLabelSize, weight: .medium))
+                .foregroundStyle(Color(nsColor: selected || hovered ? CodeTheme.headerText : CodeTheme.mutedText))
+                .padding(.horizontal, 12)
+                .frame(height: 24)
+                .background {
+                    if selected {
+                        shape.fill(Color.white.opacity(0.10)).matchedGeometryEffect(id: "selected tab", in: indicator)
+                    } else if hovered {
+                        shape.fill(Color.white.opacity(0.04))
+                    }
                 }
-            }
-            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected || hovered ? Ink.text : Ink.dim)
-            .padding(.horizontal, 12).frame(height: ControlSize.large)
-            .background {
-                if selected {
-                    shape.fill(Color.white.opacity(0.07))
-                        .overlay(shape.strokeBorder(Color.white.opacity(0.08)))
-                        // A short accent line keeps the active tab findable at a glance.
-                        .overlay(alignment: .bottom) {
-                            RoundedRectangle(cornerRadius: 1).fill(Ink.blue).frame(height: 2).padding(.horizontal, 14)
-                        }
-                        .matchedGeometryEffect(id: "selected tab", in: indicator)
-                } else if hovered {
-                    shape.fill(Color.white.opacity(0.04))
-                }
-            }
-            .contentShape(shape)
+                .contentShape(shape)
         }.buttonStyle(.plain).onHover { hovered = $0 }
-            .accessibilityLabel(count.map { "\(tab.rawValue), \($0) files" } ?? tab.rawValue)
+            .accessibilityLabel(count.map { "\(tab.rawValue), \($0) files" } ?? (tab == .discussion ? "Timeline" : tab.rawValue))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

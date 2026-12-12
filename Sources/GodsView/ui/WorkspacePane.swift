@@ -5,6 +5,7 @@ struct WorkspacePane<Content: View>: View {
     let store: Workspace
     let visible: Bool
     let trailing: Bool
+    var background = Ink.rail
     @ViewBuilder let content: () -> Content
     @State private var initialDragWidth: CGFloat?
 
@@ -14,7 +15,7 @@ struct WorkspacePane<Content: View>: View {
         // The content stays mounted at its reading width, so it reopens with its scroll position.
         let width = store.sidebarWidth
         content().frame(width: width).frame(maxHeight: .infinity)
-            .background(Ink.rail)
+            .background(background)
             .overlay(alignment: trailing ? .leading : .trailing) { divider }
             .frame(width: visible ? width : 0, alignment: trailing ? .leading : .trailing)
             .clipped().allowsHitTesting(visible).accessibilityHidden(!visible)

@@ -145,6 +145,18 @@ private actor FixtureCLI: CommandRunning {
     }
 }
 
+@Test func roundTripsGodsViewPullRequestDeepLinks() throws {
+    let url = try #require(URL(string: "https://www.github.com/Example/repo/pull/123/files?diff=split#more"))
+    let deepLink = try #require(PullRequestLink.deepLink(for: url))
+    #expect(deepLink.absoluteString == "godsview://www.github.com/Example/repo/pull/123/files?diff=split#more")
+    #expect(PullRequestLink(deepLink: deepLink) == PullRequestLink(url.absoluteString))
+    #expect(PullRequestLink(deepLink: url) == nil)
+    for target in ["github.com/o/r/issues/1", "other.test/o/r/pull/1", "other@github.com/o/r/pull/1"] {
+        #expect(PullRequestLink(deepLink: try #require(URL(string: "godsview://" + target))) == nil)
+        #expect(PullRequestLink.deepLink(for: try #require(URL(string: "https://" + target))) == nil)
+    }
+}
+
 @Test func fileReviewUsesTheSelectedAccountAndGitHubDiffCoordinates() async throws {
     let cli = FixtureCLI(), client = GitHubClient(cli: cli)
     let inbox = try await client.inbox(for: "reviewer")

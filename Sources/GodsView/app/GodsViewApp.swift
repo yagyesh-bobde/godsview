@@ -6,6 +6,9 @@ struct GodsViewApp: App {
     @State private var store: Workspace
     @State private var reloading = false
     @State private var reloadError: String?
+    @State private var linkTask: Task<Void, Never>?
+    @State private var linkedPullRequest: InboxItem?
+    @State private var linkError: String?
     #if DEBUG
     @State private var developmentReload = DevelopmentReload()
     #endif
@@ -44,6 +47,10 @@ struct GodsViewApp: App {
                 .sheet(item: $store.palette) { mode in
                     SearchPalette(mode: mode, store: store) { controls.toggleFileFocus(store) }
                 }
+                .onOpenURL(perform: openPullRequestLink)
+                .alert("Couldn’t open pull request", isPresented: Binding(get: { linkError != nil }, set: { if !$0 { linkError = nil } })) {
+                    Button("OK", role: .cancel) { linkError = nil }
+                } message: { Text(linkError ?? "") }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
                     if note.object as? NSWindow === controls.window { store.focusingFile = false }
                 }
@@ -59,10 +66,15 @@ struct GodsViewApp: App {
                 #if DEBUG
                 .onAppear { developmentReload.observe(reloadDevelopmentBuildIfNeeded) }
                 .onDisappear { developmentReload.stop() }
-                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in
-                    Task { @MainActor in reloadDevelopmentBuildIfNeeded() }
-                }
                 #endif
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in
+                    Task { @MainActor in
+                        showLinkedPullRequest()
+                        #if DEBUG
+                        reloadDevelopmentBuildIfNeeded()
+                        #endif
+                    }
+                }
                 .onChange(of: controls.shortcut.registered ? controls.shortcut.binding.title : nil, initial: true) {
                     store.systemSearchLabel = $1
                 }
@@ -132,13 +144,38 @@ struct GodsViewApp: App {
     }
 
     private func toggleLauncher() {
-        controls.launcher.toggle(store: store, open: { item in
-            if store.focusingFile { controls.toggleFileFocus(store) }
-            store.openFromLauncher(item)
-            openWindow(id: "workspace")
-            NSApp.activate(ignoringOtherApps: true)
-            controls.window?.makeKeyAndOrderFront(nil)
-        }, canOpen: { controls.window?.attachedSheet == nil })
+        controls.launcher.toggle(store: store, open: showPullRequest, canOpen: { controls.window?.attachedSheet == nil })
+    }
+
+    private func openPullRequestLink(_ url: URL) {
+        guard let link = PullRequestLink(deepLink: url) else { return }
+        linkTask?.cancel()
+        linkedPullRequest = nil
+        linkError = nil
+        linkTask = Task {
+            do {
+                let item = try await store.resolve(link)
+                try Task.checkCancellation()
+                linkedPullRequest = item
+                showLinkedPullRequest()
+            } catch {
+                if !Task.isCancelled { linkError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func showLinkedPullRequest() {
+        guard let item = linkedPullRequest, controls.window?.attachedSheet == nil else { return }
+        linkedPullRequest = nil
+        showPullRequest(item)
+    }
+
+    private func showPullRequest(_ item: InboxItem) {
+        if store.focusingFile { controls.toggleFileFocus(store) }
+        store.openFromLauncher(item)
+        openWindow(id: "workspace")
+        NSApp.activate(ignoringOtherApps: true)
+        controls.window?.makeKeyAndOrderFront(nil)
     }
 
     #if DEBUG

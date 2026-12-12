@@ -14,6 +14,7 @@ enum T3PaneRequest: Equatable {
 struct T3Pane: View {
     let item: InboxItem
     @Bindable var review: ReviewSession
+    var isVisible = true
     /// Screenshot fixtures pass a conversation here instead of reading one from T3.
     var fixture: (thread: T3ThreadRef, conversation: T3Conversation)? = nil
     @AppStorage("t3MCPEnabled") private var enabled = false
@@ -137,13 +138,20 @@ struct T3Pane: View {
                                 .buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
                         }
                     }
-                    Color.clear.frame(height: 1).id("end")
+                    Color.clear.frame(height: 1).padding(.bottom, 16).id("end")
                 }
-                .padding(.horizontal, 14).padding(.vertical, 16)
+                .padding(.horizontal, 14).padding(.top, 16)
+            }
+            .onChange(of: isVisible, initial: true) { _, visible in
+                if visible { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: conversation?.messages.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: conversation?.isWorking) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if let deepLink = PullRequestLink.deepLink(for: url) { return .systemAction(deepLink) }
+            return .systemAction
+        })
     }
 
     /// T3 Code's user message: a soft rounded bubble on the right, at most 80% of the width.
@@ -335,8 +343,7 @@ struct T3Pane: View {
     }
 }
 
-/// The T3 column with its own drag-to-resize edge. It stays mounted while hidden so a
-/// conversation keeps its place, and opens and closes instantly like the sidebars.
+/// The T3 column stays mounted while hidden to keep the conversation loaded.
 struct T3Column: View {
     let store: Workspace
     let review: ReviewSession
@@ -345,7 +352,7 @@ struct T3Column: View {
     var body: some View {
         let visible = review.t3PanelOpen && !store.focusingFile
         let width = store.t3Width
-        T3Pane(item: item, review: review)
+        T3Pane(item: item, review: review, isVisible: visible)
             .frame(width: width).frame(maxHeight: .infinity)
             .overlay(alignment: .leading) { RightPanelEdge(store: store, label: "T3 panel width") }
             .frame(width: visible ? width : 0, alignment: .leading)

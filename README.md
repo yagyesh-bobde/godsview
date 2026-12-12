@@ -66,6 +66,14 @@ The global PR launcher searches all connected accounts. Paste a GitHub PR URL an
 
 In a search palette, use the arrow keys to select, Return to open, and Escape to dismiss. The file-tree button also works in full-screen mode.
 
+### Open GitHub PR links from other apps
+
+GodsView opens `godsview://github.com/OWNER/REPO/pull/NUMBER` links using your connected GitHub accounts. To send ordinary GitHub PR links from T3 Code or another app to GodsView, use [Finicky](https://github.com/johnste/finicky) as your macOS default browser. Its routing rule opens PRs in GodsView and passes other links to your regular browser.
+
+1. Install Finicky with `brew install --cask finicky`.
+2. Copy [the example config](scripts/finicky.js) to `~/.finicky.js` and set `defaultBrowser` to your browser. If you already use Finicky, add the `rewrite` and `handlers` entries to your config.
+3. Open Finicky and accept the macOS prompt to make it the default browser. In T3 Code, turn off **Settings → Diffs → Open pull requests in T3 Code** and choose **Your default browser** in **Settings → Browser → Open links in**.
+
 ## Integrations
 
 Open **GodsView → Settings** (**⌘,**), turn on **Linear MCP**, and enter the Streamable HTTP URL of your connected Linear MCP server or local bridge. **Check connection** checks whether it advertises the issue lookup tool. Summary shows the title, status, and link for issue IDs found in the PR title, source branch, or description. Linear is opt-in per installation.

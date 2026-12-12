@@ -48,17 +48,16 @@ extension PatchLine {
         default: nil
         }
     }
-    private static var font: NSFont { CodeTheme.font }
     private static let gutterColor = CodeTheme.gutterText
     private static let codeColor = CodeTheme.text
 
     /// One right-aligned number column: the new line, or the old line for deletions. Like T3
     /// Code there is no +/− column: the number takes the change color and the edge bar is
     /// solid for additions and dashed for deletions, so changes do not rely on color alone.
-    private func gutter(_ width: Int) -> String {
-        let number = kind == .deletion ? old : (new ?? old)
+    private func gutter(_ width: Int, column: DiffColumn) -> String {
+        let number = column == .old || kind == .deletion ? old : (new ?? old)
         let digits = number.map(String.init) ?? ""
-        return String(repeating: " ", count: max(0, width - digits.utf8.count)) + digits + "   "
+        return String(repeating: " ", count: max(0, width - digits.utf8.count)) + digits + "  "
     }
 
     /// "@@ -8,14 +8,15 @@ context" reads as "Lines 8–22 (was 8–21)  ·  context". New and deleted
@@ -89,6 +88,10 @@ extension PatchLine {
         return title
     }
 
+    var code: String {
+        kind == .context || isChange ? String(text.dropFirst()) : text
+    }
+
     /// Both patch coordinates, for the row tooltip; the gutter shows one number to stay narrow.
     var coordinates: String? {
         switch kind {
@@ -112,12 +115,12 @@ extension PatchLine {
     }
 
     func attributed(path: String, digits: Int = CodeTheme.numberColumns,
-                    fontSize: CGFloat = CodeTheme.defaultFontSize, separator: String? = nil) -> NSAttributedString {
+                    fontSize: CGFloat = CodeTheme.defaultFontSize, separator: String? = nil, column: DiffColumn = .unified) -> NSAttributedString {
         let hunkTitle = separator ?? self.hunkTitle
         // One number column, then the code. Copy and comments still use the raw patch line.
         let marked = kind == .addition || kind == .deletion || kind == .context
         let body = marked ? String(text.dropFirst()) : (kind == .hunk ? hunkTitle : text)
-        let gutter = kind == .hunk ? String(repeating: " ", count: CodeTheme.gutterColumns(digits)) : self.gutter(digits)
+        let gutter = kind == .hunk ? String(repeating: " ", count: CodeTheme.gutterColumns(digits)) : self.gutter(digits, column: column)
         let result = NSMutableAttributedString(string: gutter + body, attributes: [
             .font: CodeTheme.font(size: fontSize), .foregroundColor: kind == .hunk ? CodeTheme.separatorText : Self.codeColor
         ])
@@ -125,9 +128,8 @@ extension PatchLine {
         let gutterLength = (gutter as NSString).length
         result.addAttribute(.foregroundColor, value: gutterColor, range: NSRange(location: 0, length: gutterLength))
         if kind == .hunk {
-            // Separator labels use small, quiet sans type, like T3 Code's 11px separators.
             let bodyRange = NSRange(location: gutterLength, length: (hunkTitle as NSString).length)
-            result.addAttribute(.font, value: NSFont.systemFont(ofSize: max(10.5, fontSize - 1), weight: .regular), range: bodyRange)
+            result.addAttribute(.font, value: CodeTheme.separatorFont, range: bodyRange)
         } else { CodeColors.apply(to: result, path: path, startOffset: gutterLength) }
         return result
     }
@@ -146,21 +148,40 @@ extension PatchLine {
         return kind == .hunk ? columns * 2 : columns
     }
 
-    /// The edge bar color for changed rows.
-    var edge: NSColor? {
-        switch kind {
-        case .addition: CodeTheme.additionEdge
-        case .deletion: CodeTheme.deletionEdge
-        default: nil
+    var isChange: Bool { kind == .addition || kind == .deletion }
+}
+
+extension PatchLine.Kind {
+    var wordFill: NSColor {
+        self == .addition ? CodeTheme.additionWord : CodeTheme.deletionWord
+    }
+
+    var gutterFill: NSColor {
+        self == .addition ? CodeTheme.additionGutter : CodeTheme.deletionGutter
+    }
+
+    func drawEdge(in box: NSRect, flipped: Bool) {
+        if self == .addition {
+            CodeTheme.additionNumber.setFill()
+            box.fill()
+        } else if self == .deletion {
+            CodeTheme.deletionStripe.setFill()
+            box.fill()
+            CodeTheme.deletionNumber.setFill()
+            for offset in stride(from: CGFloat(0), to: box.height, by: 2) {
+                let y = flipped ? box.minY + offset : box.maxY - offset - 1
+                NSRect(x: box.minX, y: y, width: box.width, height: 1).intersection(box).fill()
+            }
         }
     }
 }
 
 private let lineFill = NSAttributedString.Key("GodsViewLineFill")
-private let lineEdge = NSAttributedString.Key("GodsViewLineEdge")
+private let changeKind = NSAttributedString.Key("GodsViewChangeKind")
 
 private final class PatchTextView: NSTextView {
     var commentForRows: ((ClosedRange<Int>) -> FileCommentTarget?)?
+    var gutterWidth: CGFloat = 0
     var compose: ((FileCommentTarget) -> Void)?
     var findReferences: ((String) -> Void)?
     private var menuTarget: FileCommentTarget?
@@ -243,10 +264,11 @@ private final class PatchTextView: NSTextView {
                     NSRect(x: dirtyRect.minX, y: fragment.minY + origin.y,
                            width: dirtyRect.width, height: fragment.height).intersection(dirtyRect).fill()
                 }
-                if let edge = storage.attribute(lineEdge, at: index, effectiveRange: nil) as? NSColor {
-                    edge.setFill()
-                    NSRect(x: 0, y: fragment.minY + origin.y, width: CodeTheme.edge, height: fragment.height)
-                        .intersection(dirtyRect).fill()
+                if let kind = storage.attribute(changeKind, at: index, effectiveRange: nil) as? PatchLine.Kind {
+                    let y = fragment.minY + origin.y
+                    kind.gutterFill.setFill()
+                    NSRect(x: 0, y: y, width: self.gutterWidth, height: fragment.height).intersection(dirtyRect).fill()
+                    kind.drawEdge(in: NSRect(x: 0, y: y, width: CodeTheme.edge, height: fragment.height), flipped: self.isFlipped)
                 }
             }
         }
@@ -257,18 +279,26 @@ private final class PatchTextView: NSTextView {
 /// Only immutable attributed strings cross from the formatter to AppKit.
 private final class PreparedFileText: @unchecked Sendable {
     let value: NSAttributedString
-    private init(_ value: NSMutableAttributedString) { self.value = NSAttributedString(attributedString: value) }
+    let gutterWidth: CGFloat
+    private init(_ value: NSMutableAttributedString, gutterWidth: CGFloat) {
+        self.value = NSAttributedString(attributedString: value)
+        self.gutterWidth = gutterWidth
+    }
 
     static func make(_ text: String, path: String, mode: FileMode, fontSize: CGFloat = CodeTheme.defaultFontSize) -> PreparedFileText? {
         let base: [NSAttributedString.Key: Any] = [.font: CodeTheme.font(size: fontSize), .foregroundColor: CodeTheme.text]
         let content = NSMutableAttributedString()
+        var gutterWidth: CGFloat = 0
         if mode == .source {
             content.append(NSAttributedString(string: text, attributes: base))
             CodeColors.apply(to: content, path: path)
         } else {
             let lines = PatchLine.parse(text)
             let digits = CodeTheme.digits(for: lines.reduce(0) { max($0, $1.old ?? 0, $1.new ?? 0) })
-            for line in lines {
+            let gutterLength = CodeTheme.gutterColumns(digits)
+            gutterWidth = CodeTheme.gutterWidth(digits, fontSize: fontSize)
+            let emphasis = WordDiff.emphasis(lines)
+            for (index, line) in lines.enumerated() {
                 if Task.isCancelled { return nil }
                 let start = content.length
                 content.append(line.attributed(path: path, digits: digits, fontSize: fontSize))
@@ -276,8 +306,13 @@ private final class PreparedFileText: @unchecked Sendable {
                 if let fill = line.fill {
                     content.addAttribute(lineFill, value: fill, range: NSRange(location: start, length: content.length - start))
                 }
-                if let edge = line.edge {
-                    content.addAttribute(lineEdge, value: edge, range: NSRange(location: start, length: content.length - start))
+                if line.isChange {
+                    content.addAttribute(changeKind, value: line.kind, range: NSRange(location: start, length: content.length - start))
+                    for range in emphasis[index] ?? [] {
+                        let location = start + gutterLength + range.location
+                        content.addAttribute(.backgroundColor, value: line.kind.wordFill,
+                                             range: NSRange(location: location, length: range.length))
+                    }
                 }
             }
         }
@@ -285,7 +320,7 @@ private final class PreparedFileText: @unchecked Sendable {
         let whole = NSRange(location: 0, length: content.length)
         content.addAttribute(.paragraphStyle, value: CodeTheme.paragraph(for: fontSize), range: whole)
         content.addAttribute(.baselineOffset, value: CodeTheme.baselineOffset(for: fontSize), range: whole)
-        return Task.isCancelled ? nil : PreparedFileText(content)
+        return Task.isCancelled ? nil : PreparedFileText(content, gutterWidth: gutterWidth)
     }
 }
 
@@ -326,10 +361,11 @@ struct CodeTextView: NSViewRepresentable {
         view.isEditable = false
         view.isRichText = false
         view.isSelectable = true
+        view.selectedTextAttributes = [.backgroundColor: CodeTheme.textSelection]
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true
         view.drawsBackground = false
-        view.textContainerInset = NSSize(width: CodeTheme.inset - 4, height: 10)
+        view.textContainerInset = NSSize(width: 5, height: 10)
         view.isHorizontallyResizable = true
         view.isVerticallyResizable = true
         view.minSize = .zero
@@ -362,6 +398,11 @@ struct CodeTextView: NSViewRepresentable {
         coordinator.formatting?.cancel()
         let key = (renderIdentity + "/" + path) as NSString
         func install(_ buffer: PreparedFileText) {
+            view.gutterWidth = buffer.gutterWidth
+            if mode == .diff {
+                let padding = view.textContainer?.lineFragmentPadding ?? 0
+                view.textContainerInset.width = CodeTheme.inset(for: fontSize) - padding
+            }
             view.textStorage?.setAttributedString(buffer.value)
             view.setSelectedRange(NSRange(location: 0, length: 0))
             view.scrollRangeToVisible(NSRange(location: 0, length: 0))

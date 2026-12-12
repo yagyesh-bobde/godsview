@@ -52,7 +52,9 @@ import Testing
         ("code-source-wide", CGSize(width: 1440, height: 900), { store in
             if let file = store.review.files.first(where: { $0.filename.hasSuffix(".tsx") }) { store.review.reveal(file.filename) }
         }),
-        ("code-collapsed-files-compact", CGSize(width: 960, height: 640), { store in store.review.toggleAllFiles() }),
+        ("code-collapsed-files-compact", CGSize(width: 960, height: 640), { store in
+            if let item = store.selected { store.review.toggleAllFiles(viewed: store.review.cache.viewed(on: item).files) }
+        }),
         ("code-t3-wide", CGSize(width: 1440, height: 900), { store in store.review.toggleT3() }),
         ("code-t3-compact", CGSize(width: 960, height: 640), { store in store.review.toggleT3() }),
         ("code-t3-minimum", CGSize(width: 855, height: 640), { store in store.review.toggleT3() }),
@@ -155,6 +157,59 @@ struct FixtureRoot: View {
             WorkspaceToolbar(store: store, height: controls.headerHeight)
             InboxView(store: store, showAccounts: .constant(false), controls: controls)
         }
+    }
+}
+
+@MainActor @Test func reopeningT3ScrollsToTheLatestMessage() async throws {
+    let store = Workspace(client: GitHubClient(cli: FixtureCLI()))
+    await store.refresh()
+    let item = try #require(store.items.first)
+    let conversation = try JSONDecoder().decode(T3Conversation.self, from: JSONSerialization.data(withJSONObject: [
+        "thread": ["status": "completed"],
+        "messages": (1...24).map { ["role": "user", "text": "Message \($0)"] },
+    ]))
+    let thread = T3ThreadRef(threadId: "fixture", title: "Conversation")
+    let review = store.review
+    review.openT3()
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 380, height: 440),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = NSHostingView(rootView: T3ReopenFixture(item: item, review: review, fixture: (thread, conversation)))
+    window.orderFrontRegardless()
+    try await settle(seconds: 0.15)
+
+    func findScroll(_ view: NSView?) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view?.subviews.lazy.compactMap(findScroll).first
+    }
+    let scroll = try #require(findScroll(window.contentView))
+    let document = try #require(scroll.documentView)
+    try #require(document.bounds.height > scroll.documentVisibleRect.height + 100)
+    #expect(abs(document.bounds.maxY - scroll.documentVisibleRect.maxY) < 2)
+
+    scroll.contentView.scroll(to: .zero)
+    scroll.reflectScrolledClipView(scroll.contentView)
+    try await settle(seconds: 0.1)
+    #expect(scroll.documentVisibleRect.minY < 2)
+    review.toggleT3()
+    try await settle(seconds: 0.1)
+    review.toggleT3()
+    try await settle(seconds: 0.15)
+    #expect(abs(document.bounds.maxY - scroll.documentVisibleRect.maxY) < 2)
+}
+
+private struct T3ReopenFixture: View {
+    let item: InboxItem
+    let review: ReviewSession
+    let fixture: (T3ThreadRef, T3Conversation)
+
+    var body: some View {
+        T3Pane(item: item, review: review, isVisible: review.t3PanelOpen, fixture: fixture)
+            .frame(width: 380)
+            .frame(width: review.t3PanelOpen ? 380 : 0, alignment: .leading)
+            .clipped()
     }
 }
 

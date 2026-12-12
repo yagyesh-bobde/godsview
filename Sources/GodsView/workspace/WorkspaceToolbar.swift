@@ -28,8 +28,8 @@ struct WorkspaceToolbar: View {
         HStack(spacing: 6) {
             if store.selected != nil && store.review.tab != .discussion {
                 if !compact {
-                    Button { store.review.sheet = .comment } label: { Label("Comment", systemImage: "text.bubble") }
-                        .buttonStyle(ActionButtonStyle(kind: .secondary)).fixedSize()
+                    Button { store.review.sheet = .comment } label: { Label { Text("Comment") } icon: { DiffIcon.message.label() } }
+                        .buttonStyle(ReviewButtonStyle(tone: .secondary)).fixedSize()
                         .help("Comment on this pull request")
                     if !store.focusingFile { t3Menu }
                 } else {
@@ -43,7 +43,7 @@ struct WorkspaceToolbar: View {
             toolIcon("magnifyingglass", "Search workspace (⌘K)") { store.palette = .global }
             if let item = store.selected {
                 toolIcon(store.saved.contains(item.id) ? "bookmark.fill" : "bookmark", "Toggle saved pull request") { store.toggleSaved(item) }
-                Link(destination: item.pr.url) { Image(systemName: "arrow.up.right.square") }
+                Link(destination: item.pr.url) { DiffIcon.externalLink.label() }
                     .buttonStyle(IconButtonStyle()).help("Open on GitHub").accessibilityLabel("Open on GitHub")
                 if !store.focusingFile && store.review.tab == .code {
                     WorkspaceRule(vertical: true).frame(height: 16).padding(.horizontal, 4)
@@ -63,25 +63,19 @@ struct WorkspaceToolbar: View {
     }
 
     private var navigation: some View {
-        // The title area lines up with the changed files sidebar on the left.
-        let sidebarShown = store.selected != nil && store.review.tab == .code && store.treeVisible
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             HStack(spacing: 6) {
-                Button { store.review.tab = .code; store.toggleTree() } label: { Image(systemName: "sidebar.left") }
+                Button { store.review.tab = .code; store.toggleTree() } label: { DiffIcon.panelRight.label(size: 16) }
                     .buttonStyle(IconButtonStyle(active: false))
                     .disabled(store.selected == nil)
                     .help("Toggle changed files sidebar (⌘B)").accessibilityLabel("Toggle changed files sidebar")
                 HStack(spacing: 0) {
                     Text("Gods").fontWeight(.semibold)
                     Text("View").foregroundStyle(Ink.dim)
-                }.font(.system(size: sidebarShown && store.sidebarWidth < 215 ? 13 : 14)).tracking(-0.2).fixedSize().allowsHitTesting(false)
+                }.font(.system(size: 14)).tracking(-0.2).fixedSize().allowsHitTesting(false)
             }
             // Leave room for the standard close, minimize and zoom buttons.
             .padding(.leading, 84)
-            .frame(width: sidebarShown ? store.sidebarWidth : nil, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                if sidebarShown { WorkspaceRule(vertical: true).frame(height: height - 12) }
-            }
             if let item = store.selected {
                 contextMenu(item).padding(.leading, 12)
             }
@@ -98,7 +92,7 @@ struct WorkspaceToolbar: View {
             Button(action: store.review.toggleT3) {
                 Label("Ask T3", systemImage: "sparkles")
             }
-            .buttonStyle(ActionButtonStyle(kind: open ? .accent(Ink.purple) : .secondary)).fixedSize()
+            .buttonStyle(ReviewButtonStyle(tone: open ? .secondary : .ghost)).fixedSize()
             .help(open ? "Hide the T3 panel (⌘L)" : "Ask T3 about this pull request (⌘L)")
             .accessibilityValue(open ? "Panel shown" : "Panel hidden")
         } else {
@@ -141,7 +135,7 @@ struct WorkspaceToolbar: View {
             Text(name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.dim)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 160, alignment: .leading).fixedSize(horizontal: true, vertical: false).help(repo)
             Text("/").font(.system(size: 13.5)).foregroundStyle(Ink.faint.opacity(0.65))
-            Dropdown(width: 380, options: {
+            Dropdown(width: 448, compact: true, options: {
                 store.scoped.filter { $0.pr.repository.nameWithOwner == repo }.map { candidate in
                     DropdownOption("#\(candidate.pr.number)  \(candidate.pr.title)", icon: "arrow.triangle.pull",
                                    id: candidate.id, selected: candidate.id == item.id) {
@@ -150,7 +144,7 @@ struct WorkspaceToolbar: View {
                     }
                 }
             }) {
-                Text(item.pr.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text("#\(item.pr.number)").font(.system(size: 12, weight: .medium)).foregroundStyle(item.pr.stateColor)
             }
             .help("\(repo) #\(item.pr.number) · \(item.pr.title)")
             .accessibilityLabel("Choose pull request, \(item.pr.title)")

@@ -17,9 +17,9 @@ struct FileCommentTarget: Identifiable {
 
 extension PatchLine {
     /// A GitHub review range belongs to one side of one continuous diff hunk.
-    static func commentRange(_ lines: ArraySlice<PatchLine>) -> ReviewLineRange? {
+    static func commentRange(_ lines: ArraySlice<PatchLine>, on preferredSide: ReviewLineRange.Side? = nil) -> ReviewLineRange? {
         guard !lines.isEmpty else { return nil }
-        let side: ReviewLineRange.Side = lines.contains { $0.kind == .deletion } ? .left : .right
+        let side = preferredSide ?? (lines.contains { $0.kind == .deletion } ? .left : .right)
         var first: Int?, last: Int?
         for line in lines {
             guard let number = side == .left ? line.old : line.new,
@@ -58,20 +58,28 @@ final class ViewedFiles {
         }
     }
 
-    func toggle(_ path: String, item: InboxItem, client: GitHubClient) {
-        guard let previous = files[path], pending.insert(path).inserted else { return }
-        files[path] = !previous
+    func set(_ viewed: Bool, paths: [String], item: InboxItem, client: GitHubClient) -> [String] {
+        let changed = paths.filter { files[$0] == !viewed && !pending.contains($0) }
+        guard !changed.isEmpty else { return [] }
+        if pending.isEmpty { error = nil }
+        pending.formUnion(changed)
         version += 1
-        edits[path] = version
-        Task {
-            do { try await client.setViewed(!previous, path: path, on: item) }
-            catch {
-                files[path] = previous
-                self.error = error.localizedDescription
-            }
-            pending.remove(path)
-            version += 1
+        for path in changed {
+            files[path] = viewed
             edits[path] = version
         }
+        Task {
+            for path in changed {
+                do { try await client.setViewed(viewed, path: path, on: item) }
+                catch {
+                    files[path] = !viewed
+                    self.error = "\(path): \(error.localizedDescription)"
+                }
+                pending.remove(path)
+                version += 1
+                edits[path] = version
+            }
+        }
+        return changed
     }
 }

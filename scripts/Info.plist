@@ -9,6 +9,14 @@
     <key>CFBundleShortVersionString</key><string>0.6.1</string>
     <key>CFBundleVersion</key><string>7</string>
     <key>CFBundleIconFile</key><string>GodsView</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLName</key><string>io.github.yagyesh-bobde.godsview.pull-request</string>
+            <key>CFBundleURLSchemes</key><array><string>godsview</string></array>
+        </dict>
+    </array>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>

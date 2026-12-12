@@ -239,32 +239,51 @@ private actor DelayedCLI: CommandRunning {
     #expect(disk.inbox()?.linkedItem?.id == item.id)
 }
 
-@MainActor @Test func viewedStateIsOptimisticAndRollsBackAFailedMutation() async throws {
+@MainActor @Test func viewedBatchCollapsesDiffsAndRollsBackOnlyFailedFiles() async throws {
     actor ViewedCLI: CommandRunning {
-        var mutations = 0
+        var mutations: [String] = []
         func run(_ args: [String], token: String?, input: Data?) async throws -> Data {
             if args.starts(with: ["auth", "token"]) { return Data("fixture".utf8) }
             if args.contains(where: { $0.contains("query ViewedFiles") }) {
-                return Data(#"[{"data":{"node":{"files":{"nodes":[{"path":"main.swift","viewerViewedState":"UNVIEWED"}]}}}}]"#.utf8)
+                return Data("""
+                [{"data":{"node":{"files":{"nodes":[
+                {"path":"src/main.swift","viewerViewedState":"UNVIEWED"},
+                {"path":"src/icons/mark.png","viewerViewedState":"UNVIEWED"},
+                {"path":"src/seen.swift","viewerViewedState":"VIEWED"},
+                {"path":"src-other/main.swift","viewerViewedState":"UNVIEWED"}
+                ]}}}}]
+                """.utf8)
             }
-            mutations += 1
+            let path = args.first { $0.hasPrefix("path=") } ?? ""
+            mutations.append(path)
             try await Task.sleep(for: .milliseconds(5))
-            throw URLError(.userAuthenticationRequired)
+            if path == "path=src/main.swift" { throw URLError(.userAuthenticationRequired) }
+            return Data()
         }
     }
     let workspace = Workspace(client: GitHubClient(cli: DelayedCLI()))
     await workspace.refresh()
     let item = try #require(workspace.items.first)
     let cli = ViewedCLI(), client = GitHubClient(cli: cli)
-    let state = workspace.review.cache.viewed(on: item)
+    let review = workspace.review
+    let state = review.cache.viewed(on: item)
+    let source = "src/main.swift", asset = "src/icons/mark.png", seen = "src/seen.swift"
     await state.refresh(item, client: client)
-    state.toggle("main.swift", item: item, client: client)
-    state.toggle("main.swift", item: item, client: client)
-    #expect(state.files["main.swift"] == true && state.pending.contains("main.swift"))
+    #expect(review.isFileCollapsed(seen, viewed: state.files))
+    review.reveal(asset)
+    review.setViewed(true, paths: [source, asset, seen], item: item, client: client)
+    review.toggleViewed(source, item: item, client: client)
+    #expect(state.pending == [source, asset])
+    #expect(review.isFileCollapsed(source, viewed: state.files))
+    #expect(review.isFileCollapsed(asset, viewed: state.files))
     await state.refresh(item, client: client)
     let deadline = ContinuousClock.now + .seconds(2)
     while !state.pending.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
-    #expect(state.files["main.swift"] == false && state.pending.isEmpty)
+    #expect(state.files[source] == false && state.files[asset] == true && state.pending.isEmpty)
+    #expect(!review.isFileCollapsed(source, viewed: state.files))
+    #expect(review.isFileCollapsed(asset, viewed: state.files))
+    review.reveal(asset)
+    #expect(!review.isFileCollapsed(asset, viewed: state.files))
     #expect(state.error != nil && workspace.review.cache.viewed(on: item) === state)
-    #expect(await cli.mutations == 1)
+    #expect(await cli.mutations == ["path=src/main.swift", "path=src/icons/mark.png"])
 }
