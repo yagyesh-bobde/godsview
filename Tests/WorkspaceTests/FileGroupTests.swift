@@ -110,3 +110,51 @@ private func file(_ path: String) -> ChangedFile {
     #expect(image.width >= 512)
     #expect(DecodedAsset(Data("not svg".utf8), kind: .vector).image == nil)
 }
+
+@Test func layersPutLogicFirstAndUILast() {
+    let expected: [(String, FileLayer)] = [
+        ("android/app/src/main/java/com/kavana/android/chat/inlinereply/ChatFollowMotion.kt", .ui),
+        ("android/app/src/main/java/com/kavana/android/chat/inlinereply/InlineReplyLayoutManager.kt", .logic),
+        ("android/app/src/main/java/com/kavana/android/chat/replyreveal/ReplyRevealView.kt", .ui),
+        ("android/app/src/main/java/com/kavana/android/startup/StartupTiming.kt", .logic),
+        ("android/app/src/main/java/com/kavana/android/MainActivity.kt", .logic),
+        ("App.tsx", .logic),
+        ("src/hooks/useReferral.tsx", .logic),
+        ("src/referral/ReferralScreen.tsx", .ui),
+        ("src/referral/components/InviteCard.tsx", .ui),
+        ("src/referral/referral.styles.ts", .ui),
+        ("src/referral/api/referralApi.ts", .logic),
+        ("src/referral/__tests__/referral.test.ts", .tests),
+        ("src/referral/assets/gift.svg", .assets),
+        ("android/app/build.gradle", .setup),
+        ("package.json", .setup),
+    ]
+    for (path, layer) in expected {
+        #expect(FileLayer.classify(path) == layer, "\(path)")
+    }
+}
+
+@Test func mixedSectionsSplitIntoPartsInReviewOrder() {
+    let paths = ["src/referral/ReferralScreen.tsx", "src/referral/assets/gift.svg", "src/referral/api/referralApi.ts",
+                 "src/referral/__tests__/referral.test.ts", "src/referral/useReferral.ts", "docs/a.md"]
+    let referral = FileGroup(id: "ai-0000", title: "Referral", detail: "", rank: 0, tint: 0xFF6B6B)
+    let docs = FileGroup(id: "ai-0001", title: "Docs", detail: "", rank: 1, tint: 0x8A8A8A)
+    let grouped = ReviewSnapshot(paths.map(file)).grouped { $0.hasPrefix("docs/") ? docs : referral }
+    #expect(grouped.files.map(\.filename) == ["src/referral/api/referralApi.ts", "src/referral/useReferral.ts",
+                                              "src/referral/__tests__/referral.test.ts", "src/referral/ReferralScreen.tsx",
+                                              "src/referral/assets/gift.svg", "docs/a.md"])
+    let headers = grouped.tree.compactMap(\.section)
+    #expect(headers.map(\.title) == ["Referral", "Logic", "Tests", "UI", "Assets & docs", "Docs"])
+    #expect(headers.map(\.layer) == [nil, .logic, .tests, .ui, .assets, nil])
+    #expect(headers[1].paths == ["src/referral/api/referralApi.ts", "src/referral/useReferral.ts"])
+    // A section with one kind of file has no parts.
+    #expect(grouped.layers?.last == .some(nil))
+    #expect(grouped.tag(at: 3)?.title == "Referral · UI")
+    #expect(grouped.tag(at: 5)?.title == "Docs")
+    #expect(grouped.sectionKeys(of: "src/referral/ReferralScreen.tsx") ==
+            [FileSection.key("ai-0000"), FileSection.key("ai-0000", layer: .ui)])
+    // Folding a part hides only its files.
+    let visible = FileTreeRow.visible(grouped.tree, filter: "", collapsed: [FileSection.key("ai-0000", layer: .ui)])
+    #expect(!visible.contains { $0.file?.filename == "src/referral/ReferralScreen.tsx" })
+    #expect(visible.contains { $0.file?.filename == "src/referral/assets/gift.svg" })
+}

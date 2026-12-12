@@ -22,16 +22,89 @@ struct FileGroup: Hashable, Sendable {
     let tint: UInt32
 }
 
-/// A section's header row in the tree, with what the header needs to draw itself.
+/// A section's header row in the tree, with what the header needs to draw itself. A section
+/// with a `layer` is a part inside a group, such as the UI files of "Referral".
 struct FileSection: Sendable {
     let group: FileGroup
+    var layer: FileLayer? = nil
     let paths: [String]
     let additions: Int
     let deletions: Int
 
+    var title: String { layer?.title ?? group.title }
+    var detail: String { layer?.detail ?? group.detail }
     /// Tree rows use this path, so a header folds like a folder.
-    var key: String { Self.key(group.id) }
-    static func key(_ id: String) -> String { "\u{1}group/" + id }
+    var key: String { Self.key(group.id, layer: layer) }
+    static func key(_ id: String, layer: FileLayer? = nil) -> String {
+        "\u{1}group/" + id + (layer.map { "/layer-\($0.rawValue)" } ?? "")
+    }
+}
+
+/// What part of the app a file is, in the order a reviewer should read a group's files:
+/// behavior first, UI and assets last.
+enum FileLayer: Int, CaseIterable, Sendable {
+    case logic, setup, tests, ui, assets
+
+    var title: String {
+        switch self {
+        case .logic: "Logic"
+        case .setup: "Build & config"
+        case .tests: "Tests"
+        case .ui: "UI"
+        case .assets: "Assets & docs"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .logic: "Services, API calls, state, hooks and native modules. Read these first"
+        case .setup: "Build files, dependencies and settings"
+        case .tests: "Tests, mocks and fixtures"
+        case .ui: "Screens, components, styles and animations"
+        case .assets: "Images, fonts, docs and generated files"
+        }
+    }
+
+    static func classify(_ path: String) -> FileLayer {
+        switch FileKind.classify(path) {
+        case .dependencies, .build, .ci, .config: return .setup
+        case .tests: return .tests
+        case .docs, .assets, .generated, .other: return .assets
+        case .sensitive, .logic: return isInterface(path) ? .ui : .logic
+        }
+    }
+
+    /// Source code that draws the screen rather than deciding what happens.
+    static func isInterface(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        let parts = lower.split(separator: "/").map(String.init)
+        let name = parts.last ?? lower
+        let ext = (name as NSString).pathExtension
+        let base = (name as NSString).deletingPathExtension
+        if ["css", "scss", "sass", "less", "styl"].contains(ext) || base.hasSuffix(".styles") || base.hasSuffix(".style") { return true }
+        let folders = Set(parts.dropLast())
+        if !folders.isDisjoint(with: logicFolders) { return false }
+        if ["app", "index", "root", "main", "mainactivity", "mainapplication", "appdelegate"].contains(base) { return false }
+        if !folders.isDisjoint(with: interfaceFolders) { return true }
+        if interfaceSuffixes.contains(where: base.hasSuffix) { return true }
+        // A React file outside the logic folders is almost always a component.
+        return ext == "tsx" || ext == "jsx"
+    }
+
+    private static let logicFolders: Set<String> = [
+        "api", "apis", "services", "service", "store", "stores", "state", "redux", "slices", "hooks", "utils", "util",
+        "lib", "libs", "helpers", "models", "model", "data", "repository", "repositories", "network", "networking",
+        "context", "contexts", "providers", "domain", "core", "analytics", "storage", "db", "database", "sdk", "modules",
+    ]
+    private static let interfaceFolders: Set<String> = [
+        "components", "component", "screens", "screen", "views", "ui", "widgets", "widget", "pages", "layouts",
+        "styles", "style", "theme", "themes", "designsystem", "design-system", "animations", "animation", "icons",
+    ]
+    private static let interfaceSuffixes = [
+        "screen", "view", "component", "sheet", "modal", "button", "card", "page", "layout", "styles", "style",
+        "row", "header", "footer", "dialog", "overlay", "banner", "animation", "motion", "theme", "icon", "badge",
+        "tile", "chip", "toast", "skeleton", "shimmer", "avatar", "carousel", "cell", "fragment",
+    ]
 }
 
 /// The kinds of change a reviewer usually wants to tell apart, most important first.

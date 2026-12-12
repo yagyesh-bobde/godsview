@@ -605,7 +605,7 @@ struct DiffStream: NSViewRepresentable {
             let file = snapshot.files[index]
             let isCollapsed = collapsed.contains(file.filename)
             header.configure(path: file.filename, status: file.status, collapsed: isCollapsed,
-                             additions: file.additions, deletions: file.deletions, group: snapshot.groups?[index])
+                             additions: file.additions, deletions: file.deletions, tag: snapshot.tag(at: index))
             header.fold = { review.fileFolds[file.filename] = !isCollapsed }
             header.openFile = { review.reveal(file.filename); review.mode = .source; review.singleFile = true }
             configureActions(header, path: file.filename)
@@ -1460,7 +1460,8 @@ private final class DiffHeader: NSView {
                               width: min(available, toggle.intrinsicContentSize.width + 2), height: bounds.height)
     }
 
-    func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int, group: FileGroup? = nil) {
+    func configure(path: String, status: String, collapsed: Bool, additions: Int, deletions: Int,
+                   tag: (title: String, tint: UInt32)? = nil) {
         needsLayout = true
         toggle.setAccessibilityLabel(path)
         toggle.setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
@@ -1481,10 +1482,10 @@ private final class DiffHeader: NSView {
         title.append(NSAttributedString(attachment: iconAttachment))
         title.append(NSAttributedString(string: "  " + path, attributes: attributes))
         // In a grouped list, name the file's section after the path so it survives truncation.
-        if let group {
-            title.append(NSAttributedString(string: "   " + group.title, attributes: [
+        if let tag {
+            title.append(NSAttributedString(string: "   " + tag.title, attributes: [
                 .font: NSFont.systemFont(ofSize: CodeTheme.fileActionSize, weight: .medium),
-                .foregroundColor: CodeTheme.color(group.tint),
+                .foregroundColor: CodeTheme.color(tag.tint),
             ]))
         }
         toggle.attributedTitle = title

@@ -65,7 +65,7 @@ struct FileTreeView: View {
         .onChange(of: review.revealRequest) {
             guard let path = review.path else { return }
             collapsed = collapsed.filter { !path.hasPrefix($0 + "/") }
-            if let group = review.snapshot?.group(of: path) { collapsed.remove(FileSection.key(group.id)) }
+            for key in review.snapshot?.sectionKeys(of: path) ?? [] { collapsed.remove(key) }
         }
     }
 }
@@ -327,8 +327,8 @@ private final class FileTreeCell: NSTableRowView {
         self.narrow = narrow
         self.viewedInSection = viewedInSection
         if let section = row.section {
-            toolTip = section.group.detail
-            setAccessibilityLabel("Section \(row.name), \(section.paths.count) files, \(viewedInSection) viewed")
+            toolTip = section.detail
+            setAccessibilityLabel("\(section.layer == nil ? "Section" : "Part") \(row.name), \(section.paths.count) files, \(viewedInSection) viewed")
             setAccessibilityValue(collapsed ? "Collapsed" : "Expanded")
             needsDisplay = true
             return
@@ -397,15 +397,24 @@ private final class FileTreeCell: NSTableRowView {
     }
 
     /// A section header: fold chevron, a dot in the section's color, its name, and how many
-    /// of its files are viewed.
+    /// of its files are viewed. A part inside a section is indented, with a ring for its dot.
     private func drawSection(_ section: FileSection, hovered: Bool) {
-        if !current && !hovered {
+        let part = section.layer != nil
+        let leading: CGFloat = part ? 25 : 9
+        if !current && !hovered && !part {
             NSColor(white: 1, alpha: 0.025).setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6).fill()
         }
-        drawIcon(collapsed ? .right : .down, x: 9, size: 16, ink: 0xA1A1A1)
-        CodeTheme.color(section.group.tint).setFill()
-        NSBezierPath(ovalIn: NSRect(x: 30, y: (bounds.height - 8) / 2, width: 8, height: 8)).fill()
+        drawIcon(collapsed ? .right : .down, x: leading, size: 16, ink: 0xA1A1A1)
+        let dot = NSRect(x: leading + 21, y: (bounds.height - 8) / 2, width: 8, height: 8)
+        CodeTheme.color(section.group.tint).set()
+        if part {
+            let ring = NSBezierPath(ovalIn: dot.insetBy(dx: 0.75, dy: 0.75))
+            ring.lineWidth = 1.5
+            ring.stroke()
+        } else {
+            NSBezierPath(ovalIn: dot).fill()
+        }
         let total = section.paths.count
         let done = viewedInSection == total
         let count = viewedInSection > 0 ? "\(viewedInSection)/\(total)" : "\(total)"
@@ -413,8 +422,9 @@ private final class FileTreeCell: NSTableRowView {
         let countWidth = ceil((count as NSString).size(withAttributes: [.font: countFont]).width)
         drawText(count, x: bounds.width - 14 - countWidth, width: countWidth + 2, font: countFont,
                  color: done ? CodeTheme.additionStat : CodeTheme.mutedText, truncation: .byClipping)
-        drawText(row?.name ?? "", x: 46, width: bounds.width - 46 - countWidth - 24,
-                 font: .systemFont(ofSize: CodeTheme.fileLabelSize, weight: .semibold),
+        let titleX = dot.maxX + 8
+        drawText(row?.name ?? "", x: titleX, width: bounds.width - titleX - countWidth - 24,
+                 font: .systemFont(ofSize: CodeTheme.fileLabelSize, weight: part ? .medium : .semibold),
                  color: done ? CodeTheme.mutedText : CodeTheme.headerText, truncation: .byTruncatingTail)
     }
 
