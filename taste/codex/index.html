@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Codex desktop, dark</title>
+<style>
+  :root { --canvas: #2b2b2b; --canvas-ink: #a0a0a0; --canvas-ink-strong: #ededed; --canvas-panel: rgba(28,28,28,.92); --canvas-line: rgba(255,255,255,.1); }
+  :root {
+    --taste-under: #000;
+    --taste-ground: #181818;
+    --taste-float: #212121;
+    --taste-ink: #fff;
+    --taste-ink-soft: rgba(255,255,255,.7);
+    --taste-ink-faint: rgba(255,255,255,.5);
+    --taste-line: rgba(255,255,255,.08);
+    --taste-fill: rgba(255,255,255,.05);
+    --taste-accent: #339cff;
+    --taste-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --taste-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --taste-ease: cubic-bezier(.19,1,.22,1);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Codex desktop app, dark theme
+Source:   ChatGPT.app 26.1215.61830 (com.openai.codex), read from its bundled styles · 2026-12-29
+Feels:    calm and grey; one raised sheet on black, almost no colour until code appears
+Rules:    - Ground #181818 on #000; menus #212121; depth comes from 3 greys, not shadows
+          - Text is white at 100, 70 and 50%; never a separate grey
+          - Lines are 1px white at 8%, 16% when they must be seen
+          - Weights 400 and 500 only; interface text 13–14px, code 12–13px at 1.8 line height
+          - Radius 6 chips, 8 controls, 12 cards, 16 sheets; rows 30px tall, toolbar 46px
+          - Main action is white with dark text; #339cff only for links, focus and selection
+Swaps:    none; the system fonts are used by name and never bundled
+Avoid:    bold weights, gradients, coloured buttons, tinted panels, shadows on flat surfaces
+Notes:    values were read from the app's files; how they sit together is rebuilt, not captured
+-->
+
+<template id="palette" data-name="Palette · three greys, white ink, small signals" data-w="700">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 120px; border-radius: 12px; overflow: hidden; outline: 1px solid var(--taste-line); }
+    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 16px; margin-top: 22px; }
+    .keys i { display: block; width: 16px; height: 16px; border-radius: 4px; margin-bottom: 8px; outline: 1px solid var(--taste-line); }
+    .role { color: var(--taste-ink-faint); }
+  </style>
+  <div class="wrap">
+    <div class="strip"><div style="flex:58;background:#181818"></div><div style="flex:18;background:#000"></div><div style="flex:9;background:#212121"></div><div style="flex:8;background:#fff"></div><div style="flex:2;background:#339cff"></div><div style="flex:2;background:#40c977"></div><div style="flex:2;background:#fa423e"></div><div style="flex:1;background:#ad7bf9"></div></div>
+    <div class="keys">
+      <div><i style="background:#181818"></i>#181818<div class="role">ground · the sheet</div></div>
+      <div><i style="background:#000"></i>#000000<div class="role">under the sheet</div></div>
+      <div><i style="background:#212121"></i>#212121<div class="role">menus, floating</div></div>
+      <div><i style="background:#fff"></i>#ffffff<div class="role">ink · 100, 70, 50%</div></div>
+      <div><i style="background:#339cff"></i>#339cff<div class="role">links, focus</div></div>
+      <div><i style="background:#40c977"></i>#40c977<div class="role">added</div></div>
+      <div><i style="background:#fa423e"></i>#fa423e<div class="role">removed</div></div>
+      <div><i style="background:#ad7bf9"></i>#ad7bf9<div class="role">code, merged</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · system sans and system mono" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; }
+    .card { padding: 28px; } .card + .card { border-left: 1px solid var(--taste-line); }
+    .mono { font-family: var(--taste-mono); }
+    .aa { font-size: 88px; line-height: 1; letter-spacing: -.03em; font-weight: 500; }
+    .set { margin: 16px 0 20px; font-size: 13px; line-height: 20px; color: var(--taste-ink-soft); word-break: break-all; }
+    .w { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-top: 1px solid var(--taste-line); padding: 10px 0; font-size: 15px; }
+    .w span { font: 400 12px var(--taste-sans); color: var(--taste-ink-faint); }
+    .name { font: 12px var(--taste-sans); color: var(--taste-ink-faint); margin-top: 10px; }
+  </style>
+  <div class="cards">
+    <div class="card"><div class="aa">Aa</div><div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+      <div class="w" style="font-weight:500">Compare work <span>500 · titles, buttons</span></div><div class="w">Compare work <span>400 · body, rows</span></div><div class="name">SF Pro, the system sans</div></div>
+    <div class="card"><div class="aa mono">Aa</div><div class="set mono">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+      <div class="w mono" style="font-weight:500">let tide = 4 <span>500 · badges</span></div><div class="w mono">let tide = 4 <span>400 · code</span></div><div class="name">SF Mono, the system mono</div></div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · title to caption" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); }
+    .row { display: grid; grid-template-columns: 1fr 210px; align-items: baseline; gap: 24px; padding: 14px 28px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border: 0; padding-top: 28px; } .row:last-child { padding-bottom: 28px; }
+    .l { font: 12px/16px var(--taste-sans); color: var(--taste-ink-faint); }
+  </style>
+  <div class="row"><span style="font:500 20px/26px var(--taste-sans)">Harbour tide notes</span><span class="l">title · 500 · 20/26 · 0</span></div>
+  <div class="row"><span style="font:400 14px/21px var(--taste-sans)">The boats leave an hour after high water.</span><span class="l">body · 400 · 14/21 · 0</span></div>
+  <div class="row"><span style="font:500 13px/18px var(--taste-sans)">Rename chart</span><span class="l">control · 500 · 13/18 · 0</span></div>
+  <div class="row"><span style="font:400 13px/23.4px var(--taste-mono)">const depth = chart.at(noon)</span><span class="l">code · 400 · 13/23.4 · 0</span></div>
+  <div class="row"><span style="font:400 12px/16px var(--taste-sans);color:var(--taste-ink-faint)">Saved 4 minutes ago</span><span class="l">caption · 400 · 12/16 · 0</span></div>
+</template>
+
+<template id="signature" data-name="Signature · one grey sheet floating on black" data-w="940">
+  <style>
+    :host { display: block; background: var(--taste-under); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .win { display: grid; grid-template-columns: 200px 1fr; padding: 8px; height: 460px; box-sizing: border-box; }
+    nav { padding: 46px 8px 0 0; } nav div { height: 30px; display: flex; align-items: center; padding: 0 10px; border-radius: 8px; color: var(--taste-ink-soft); }
+    nav .on { background: rgba(255,255,255,.08); color: var(--taste-ink); }
+    nav .cap { color: var(--taste-ink-faint); font-size: 12px; }
+    .sheet { background: var(--taste-ground); border: 1px solid var(--taste-line); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
+    .bar { height: 46px; display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid var(--taste-line); font-weight: 500; }
+    .bar span { margin-left: auto; font: 12px var(--taste-mono); color: #40c977; } .bar b { font: 12px var(--taste-mono); color: #fa423e; margin-left: 8px; }
+    .talk { flex: 1; padding: 28px 15%; font-size: 14px; line-height: 21px; }
+    .me { margin-left: auto; width: fit-content; padding: 8px 14px; border-radius: 16px; background: var(--taste-fill); margin-bottom: 22px; }
+    .soft { color: var(--taste-ink-faint); margin: 0 0 10px; } p { margin: 0 0 12px; } code { font: 12.5px var(--taste-mono); background: rgba(255,255,255,.08); padding: 2px 5px; border-radius: 6px; }
+    .box { margin: 0 15% 20px; border: 1px solid var(--taste-line); background: var(--taste-float); border-radius: 16px; padding: 14px; color: var(--taste-ink-faint); display: flex; justify-content: space-between; align-items: center; }
+    .go { width: 28px; height: 28px; border-radius: 50%; background: #fff; display: grid; place-items: center; }
+  </style>
+  <div class="win"><nav><div class="cap">Charts</div><div class="on">Tide table rounding</div><div>Harbour map colours</div><div>Night mode buoys</div></nav>
+    <div class="sheet"><div class="bar">Tide table rounding<span>+12</span><b>−3</b></div>
+      <div class="talk"><div class="me">Why is noon off by a minute?</div><p class="soft">Read 2 files</p><p>The table rounds before it adds the offset. I moved the rounding to the end of <code>tideAt</code>.</p><p>All 14 harbours now match the printed chart.</p></div>
+      <div class="box">Ask for a change<span class="go"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#181818" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12V2M3 6l4-4 4 4"/></svg></span></div></div></div>
+</template>
+
+<template id="button" data-name="Button · white main action and quiet second, every state" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-ground); }
+    .g { display: grid; grid-template-columns: repeat(4,auto); justify-content: start; gap: 14px 18px; padding: 28px; }
+    span { font: 12px var(--taste-sans); color: var(--taste-ink-faint); }
+    button { font: 500 13px/18px var(--taste-sans); height: 30px; padding: 0 12px; border: 0; border-radius: 8px; transition: background-color .15s, opacity .15s; }
+    .p { background: #fff; color: #181818; } .p:hover,.p.h { background: rgba(255,255,255,.88); } .s { background: var(--taste-fill); color: var(--taste-ink); } .s:hover,.s.h { background: rgba(255,255,255,.1); }
+    button:active { opacity: .8; } button:focus-visible,.f { outline: 2px solid var(--taste-accent); outline-offset: 2px; } button:disabled { opacity: .4; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="g"><span>rest</span><span>hover</span><span>focus</span><span>disabled</span>
+    <button class="p">Apply</button><button class="p h">Apply</button><button class="p f">Apply</button><button class="p" disabled>Apply</button>
+    <button class="s">Discard</button><button class="s h">Discard</button><button class="s f">Discard</button><button class="s" disabled>Discard</button></div>
+</template>
+
+<template id="menu" data-name="Menu · 30px rows, tick on the chosen one" data-w="320">
+  <style>
+    :host { display: grid; place-items: center; background: var(--taste-ground); padding: 28px; box-sizing: border-box; }
+    .m { width: 240px; padding: 5px; background: var(--taste-float); border: 1px solid var(--taste-line); border-radius: 12px; }
+    button { all: unset; box-sizing: border-box; width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; font: 13px var(--taste-sans); color: var(--taste-ink); }
+    button:hover,.h { background: rgba(255,255,255,.08); } button:focus-visible { outline: 2px solid var(--taste-accent); }
+  </style>
+  <div class="m"><button>North harbour <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="1.5" aria-label="Chosen"><path d="M2 6.5 5 9.5 10 3"/></svg></button><button class="h">East harbour</button><button>Lighthouse point</button></div>
+</template>
+
+<template id="diff" data-name="Diff · tinted rows, stronger changed words" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/23.4px var(--taste-mono); }
+    .h { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 16px; font: 500 13px var(--taste-sans); border-bottom: 1px solid var(--taste-line); }
+    .h b { font: 12px var(--taste-mono); color: #40c977; margin-left: auto; } .h i { font: 12px var(--taste-mono); color: #fa423e; }
+    pre { margin: 0; font: inherit; padding-bottom: 14px; } pre div { padding: 0 16px; border-left: 3px solid transparent; }
+    .a { background: rgba(64,201,119,.12); border-color: #40c977 !important; } .d { background: rgba(250,66,62,.12); border-color: #fa423e !important; }
+    .a u { background: rgba(64,201,119,.3); } .d u { background: rgba(250,66,62,.3); } u { text-decoration: none; border-radius: 3px; } em { color: #ad7bf9; font-style: normal; }
+  </style>
+  <div class="h">charts/noon.ts<b>+1</b><i>−1</i></div>
+  <pre><div><em>export function</em> noon(day) {</div><div class="d">  <em>return</em> <u>round(day.tide)</u> + offset</div><div class="a">  <em>return</em> <u>round(day.tide + offset)</u></div><div>}</div></pre>
+</template>
+
+<template id="motion" data-name="Motion · menu fades in fast, lands softly" data-w="320" data-h="220">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-ground); font: 13px var(--taste-sans); color: var(--taste-ink); }
+    .m { position: absolute; left: 40px; top: 36px; width: 220px; padding: 5px; box-sizing: border-box; background: var(--taste-float); border: 1px solid var(--taste-line); border-radius: 12px; opacity: 0; transform: scale(.98); transform-origin: 0 0; transition: opacity .15s, transform .3s var(--taste-ease); }
+    .m.on { opacity: 1; transform: none; } .m div { height: 30px; display: flex; align-items: center; padding: 0 10px; }
+    button { all: unset; position: absolute; right: 14px; bottom: 12px; font-size: 12px; color: var(--taste-ink-faint); } button:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { .m { transition: none; opacity: 1; transform: none; } }
+  </style>
+  <div class="m"><div>Copy chart</div><div>Move to drawer</div><div>Print</div></div><button type="button">Pause</button>
+</template>
+
+<template id="application" data-name="Application · a sync settings card" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); padding: 28px; }
+    .c { border: 1px solid var(--taste-line); border-radius: 12px; } .r { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 16px; } .r + .r { border-top: 1px solid var(--taste-line); }
+    h3 { font: 500 14px/20px var(--taste-sans); margin: 0 0 12px; } b { font-weight: 500; } p { margin: 2px 0 0; color: var(--taste-ink-faint); }
+    button { font: 500 13px var(--taste-sans); height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: #fff; color: #181818; white-space: nowrap; transition: background-color .15s; } button:hover { background: rgba(255,255,255,.88); } button.s { background: var(--taste-fill); color: var(--taste-ink); } button.s:hover { background: rgba(255,255,255,.1); } button:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <h3>Weather station</h3>
+  <div class="c"><div class="r"><div><b>Rooftop sensor</b><p>Last reading 2 minutes ago</p></div><button class="s">Rename</button></div><div class="r"><div><b>Garden sensor</b><p>Not connected yet</p></div><button>Connect</button></div></div>
+</template>
+
+<script>
+  taste.setup('motion', (root) => {
+    const m = root.querySelector('.m'), b = root.querySelector('button')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { m.classList.add('on'); b.hidden = true; return }
+    let paused = false
+    const tick = () => { if (!paused) m.classList.toggle('on') }
+    tick(); const id = setInterval(tick, 1800)
+    b.addEventListener('click', () => { paused = !paused; b.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+</body>
+</html>

@@ -19,7 +19,7 @@ struct FileTreeView: View {
                     .foregroundStyle(Color(nsColor: CodeTheme.headerText))
                 Spacer()
                 if let count = review.snapshot?.files.count {
-                    Text("\(count)").font(.custom("Menlo", size: CodeTheme.fileActionSize))
+                    Text("\(count)").font(.system(size: CodeTheme.fileActionSize, design: .monospaced))
                         .foregroundStyle(Color(nsColor: CodeTheme.mutedText))
                 }
                 diffToolIcon(collapsed.isEmpty ? .collapse : .expand,
@@ -38,9 +38,9 @@ struct FileTreeView: View {
             .frame(height: 28)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
             .padding(.horizontal, 8).padding(.bottom, 6)
-            GroupingPicker(selection: $review.grouping)
+            GroupingPicker(options: item.local == nil ? FileGrouping.allCases : [.folders, .kind], selection: $review.grouping)
                 .padding(.horizontal, 8).padding(.bottom, 6)
-            if review.grouping == .ai {
+            if review.grouping == .ai, item.local == nil {
                 AIGroupStatus(groups: review.aiGroups, count: review.snapshot?.files.count ?? 0) {
                     review.groupWithAI(item)
                 }
@@ -61,7 +61,7 @@ struct FileTreeView: View {
                 review.setViewed(true, paths: paths, item: item, client: client)
             }
         }
-        .background(.black)
+        .background(Ink.rail)
         .onChange(of: review.revealRequest) {
             guard let path = review.path else { return }
             collapsed = collapsed.filter { !path.hasPrefix($0 + "/") }
@@ -358,9 +358,9 @@ private final class FileTreeCell: NSTableRowView {
         let table = superview as? FileTreeTable
         let hovered = table.map { $0.row(for: self) == $0.hoveredRow } ?? false
         let focused = isSelected && window?.firstResponder === table
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 8, yRadius: 8)
         if current {
-            CodeTheme.color(0x1F1F1F).setFill()
+            NSColor(white: 1, alpha: 0.08).setFill()
             shape.fill()
         } else if hovered || focused {
             NSColor(white: 1, alpha: focused ? 0.09 : 0.04).setFill()
@@ -373,7 +373,7 @@ private final class FileTreeCell: NSTableRowView {
         }
         let leading = 9 + CGFloat(row.depth) * (narrow ? 11 : 16)
         if let file = row.file {
-            let (icon, color) = seen ? (DiffIcon.check, UInt32(0x07C480)) : fileIcon(for: row.name)
+            let (icon, color) = seen ? (DiffIcon.check, UInt32(0x40C977)) : fileIcon(for: row.name)
             drawIcon(icon, x: leading + 12, size: 16, ink: color)
             let (letter, tint) = switch file.status {
             case "added": ("A", CodeTheme.treeAdded)
@@ -383,16 +383,14 @@ private final class FileTreeCell: NSTableRowView {
             }
             drawText(row.name, x: leading + 32, width: bounds.width - leading - 55,
                      font: .systemFont(ofSize: CodeTheme.fileLabelSize),
-                     color: seen ? CodeTheme.mutedText : tint, truncation: .byTruncatingMiddle)
+                     color: seen ? CodeTheme.gutterText : CodeTheme.headerText, truncation: .byTruncatingMiddle)
             drawText(letter, x: bounds.width - 20, width: 10, font: CodeTheme.font(size: CodeTheme.fileActionSize),
                      color: tint, truncation: .byClipping)
         } else {
             drawIcon(collapsed ? .right : .down, x: leading, size: 16, ink: 0xA1A1A1)
             drawText(row.name, x: leading + 20, width: bounds.width - leading - 44,
                      font: .systemFont(ofSize: CodeTheme.fileLabelSize),
-                     color: CodeTheme.headerText, truncation: .byTruncatingTail)
-            CodeTheme.treeModified.withAlphaComponent(0.45).setFill()
-            NSBezierPath(ovalIn: NSRect(x: bounds.width - 18, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
+                     color: CodeTheme.mutedText, truncation: .byTruncatingTail)
         }
     }
 
@@ -403,7 +401,7 @@ private final class FileTreeCell: NSTableRowView {
         let leading: CGFloat = part ? 25 : 9
         if !current && !hovered && !part {
             NSColor(white: 1, alpha: 0.025).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 8, yRadius: 8).fill()
         }
         drawIcon(collapsed ? .right : .down, x: leading, size: 16, ink: 0xA1A1A1)
         let dot = NSRect(x: leading + 21, y: (bounds.height - 8) / 2, width: 8, height: 8)
@@ -461,17 +459,18 @@ private final class FileTreeCell: NSTableRowView {
 
 /// Folders, Type or AI: how the tree and the diff order the changed files.
 private struct GroupingPicker: View {
+    let options: [FileGrouping]
     @Binding var selection: FileGrouping
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(FileGrouping.allCases, id: \.self) { option in
+            ForEach(options, id: \.self) { option in
                 Button { selection = option } label: {
                     HStack(spacing: 4) {
-                        if option == .ai { Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold)) }
+                        if option == .ai { Image(systemName: "sparkles").font(.system(size: 10, weight: .medium)) }
                         Text(option.rawValue)
                     }
-                    .font(.system(size: CodeTheme.fileActionSize, weight: selection == option ? .semibold : .regular))
+                    .font(.system(size: CodeTheme.fileActionSize, weight: selection == option ? .medium : .regular))
                     .foregroundStyle(Color(nsColor: selection == option ? CodeTheme.headerText : CodeTheme.mutedText))
                     .frame(maxWidth: .infinity).frame(height: 24)
                     .background(selection == option ? Color.white.opacity(0.09) : .clear,

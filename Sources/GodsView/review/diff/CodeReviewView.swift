@@ -25,7 +25,7 @@ struct CodeReviewView<Header: View>: View {
                 editorArea
                     .frame(minWidth: Workspace.minimumDiffWidth, maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, stream ? 0 : chromeHeight)
-                WorkspacePane(store: store, visible: store.treeVisible, trailing: true, background: .black) {
+                WorkspacePane(store: store, visible: store.treeVisible, trailing: true, background: Ink.rail) {
                     FileTreeView(review: review, viewed: viewed, item: item, client: store.client,
                                  openSearch: { store.palette = .files }, width: store.sidebarWidth)
                 }
@@ -84,7 +84,7 @@ struct CodeReviewView<Header: View>: View {
                     if !viewed.files.isEmpty, review.commit == nil {
                         Text("\(review.files.count { viewed.files[$0.filename] == true }) / \(review.files.count) viewed")
                             .font(.system(size: CodeTheme.fileActionSize)).lineLimit(1)
-                    } else {
+                    } else if !review.files.isEmpty {
                         DiffStat(additions: review.snapshot?.additions ?? 0, deletions: review.snapshot?.deletions ?? 0)
                     }
                 }
@@ -148,8 +148,11 @@ struct CodeReviewView<Header: View>: View {
         return result
     }
 
+    /// Local work also holds changes that are in no commit yet.
+    private var allTitle: String { item.local == nil ? "All commits" : "All changes" }
+
     private var commitControls: some View {
-        let title = review.selectedCommit?.messageHeadline ?? "All commits"
+        let title = review.selectedCommit?.messageHeadline ?? allTitle
         let hint = "Choose a commit (⇧⌘O)"
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 2) {
@@ -175,7 +178,7 @@ struct CodeReviewView<Header: View>: View {
     }
 
     private func commitOptions() -> [DropdownOption] {
-        [DropdownOption("All commits", selected: review.commit == nil) { review.selectCommit(nil) }] +
+        [DropdownOption(allTitle, selected: review.commit == nil) { review.selectCommit(nil) }] +
         review.commits.reversed().map { commit in
             DropdownOption(commit.messageHeadline, id: commit.oid, detail: commit.shortID, selected: review.commit == commit.oid) {
                 review.selectCommit(commit.oid)
@@ -206,7 +209,22 @@ struct CodeReviewView<Header: View>: View {
             FileEditor(file: file, item: item, review: review, client: store.client, fontSize: store.codeFontSize, canReturn: !store.focusingFile).id(file.sha + "/" + file.id)
                 .transition(.opacity)
         } else {
-            ContentUnavailableView("No changed files", systemImage: "doc.on.doc").transition(.opacity)
+            if let local = item.local, review.commit == nil {
+                ContentUnavailableView {
+                    Label("No changes", systemImage: "checkmark.circle").font(.system(size: 16, weight: .medium))
+                } description: {
+                    Text(local.head == nil ? "Your files match \(local.baseTitle). Edit a file and come back, or compare with another branch."
+                         : "\(local.branch) has nothing that \(local.baseTitle) doesn’t. Swap them to look the other way.")
+                        .font(.system(size: 13)).foregroundStyle(Ink.dim)
+                } actions: {
+                    if local.head != nil {
+                        Button("Swap branches") { Task { await store.local.swap() } }.buttonStyle(ReviewButtonStyle(tone: .secondary))
+                    }
+                    Button("Choose branch") { store.chooseCompareBranch() }.buttonStyle(ReviewButtonStyle(tone: .secondary))
+                }.transition(.opacity)
+            } else {
+                ContentUnavailableView("No changed files", systemImage: "doc.on.doc").transition(.opacity)
+            }
         }
     }
 }
@@ -264,15 +282,17 @@ private struct FileEditor: View {
                     review.toggleViewed(file.filename, item: item, client: client, extend: NSEvent.modifierFlags.contains(.shift))
                 })).toggleStyle(.checkbox).controlSize(.small)
                     .disabled(viewed.files[file.filename] == nil || viewed.pending.contains(file.filename))
-                diffToolIcon(.message, "Comment on file") {
-                    review.fileComment = review.commentTarget(path: file.filename, range: nil, item: item)
-                }.disabled(review.commentTarget(path: file.filename, range: nil, item: item) == nil)
+                if item.local == nil {
+                    diffToolIcon(.message, "Comment on file") {
+                        review.fileComment = review.commentTarget(path: file.filename, range: nil, item: item)
+                    }.disabled(review.commentTarget(path: file.filename, range: nil, item: item) == nil)
+                }
                 DiffStat(additions: file.additions, deletions: file.deletions)
                 Picker("View", selection: $review.mode) {
                     ForEach(FileMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.mini).frame(width: 78)
                 diffToolIcon(.search, "Find in file (⌘F)") { NotificationCenter.default.post(name: .findReviewText, object: nil) }
-            }.padding(.horizontal, 10).frame(height: CodeTheme.fileHeaderHeight).background(.black)
+            }.padding(.horizontal, 10).frame(height: CodeTheme.fileHeaderHeight).background(Ink.detail)
             Color(nsColor: CodeTheme.headerRule).frame(height: 1)
             Group {
                 if collapsed { Color.clear }
@@ -326,7 +346,7 @@ struct PatchRecoveryRow: View {
             } else {
                 Button(failure == nil ? "Load diff" : "Retry") { review.startRecovery(file, item: item, client: client) }
                     .buttonStyle(.link).disabled(loading)
-                Text(failure ?? (loading ? "Comparing revisions…" : "GitHub omitted this patch."))
+                Text(failure ?? (loading ? "Comparing revisions…" : item.local == nil ? "GitHub omitted this patch." : "This diff is large."))
                     .lineLimit(1).truncationMode(.tail).help(failure ?? "")
             }
         }.font(.caption).foregroundStyle(Ink.dim)
@@ -352,7 +372,7 @@ struct DiffStat: View {
         HStack(spacing: 5) {
             Text("+\(additions)").foregroundStyle(Color(nsColor: CodeTheme.additionStat))
             Text("−\(deletions)").foregroundStyle(Color(nsColor: CodeTheme.deletionStat))
-        }.font(.custom("Menlo", size: CodeTheme.fileActionSize)).fixedSize()
+        }.font(.system(size: CodeTheme.fileActionSize, design: .monospaced)).fixedSize()
     }
 }
 

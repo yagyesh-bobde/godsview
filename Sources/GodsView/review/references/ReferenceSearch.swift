@@ -242,8 +242,13 @@ final class ReferenceSearch {
 
     func cancel() { task?.cancel() }
 
-    /// The page for a line on GitHub, at the commit that was searched.
+    /// The searched project's folder, when it is on this Mac.
+    var folder: String? { repository.hasPrefix("/") ? repository : nil }
+    var title: String { folder.map { ($0 as NSString).lastPathComponent } ?? repository }
+
+    /// The page for a line on GitHub, at the commit that was searched, or the file on this Mac.
     func url(for match: ReferenceMatch) -> URL? {
+        if let folder { return URL(fileURLWithPath: folder).appending(path: match.path) }
         let path = match.path.split(separator: "/").map {
             String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
         }.joined(separator: "/")

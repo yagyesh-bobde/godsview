@@ -19,7 +19,7 @@ import Testing
 
     // A window zoomed to fill this Mac's desktop (menu bar and Dock excluded).
     let desktop = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1512, height: 949)
-    let scenarios: [(name: String, size: CGSize, setup: @MainActor (Workspace) -> Void)] = [
+    let scenarios: [RenderScenario] = [
         ("code-maximized", desktop, { _ in }),
         ("code-folded-maximized", desktop, { store in
             store.review.automaticallyFoldHeader = false
@@ -78,48 +78,34 @@ import Testing
         }),
         ("code-grouped-ai-wide", CGSize(width: 1440, height: 900), { store in store.review.grouping = .ai }),
         ("code-grouped-ai-done-wide", CGSize(width: 1440, height: 900), { _ in }),
+        ("local-wide", CGSize(width: 1440, height: 900), { _ in }),
+        ("local-compact", CGSize(width: 855, height: 640), { _ in }),
+        ("local-branch-wide", CGSize(width: 1440, height: 900), { _ in }),
+        ("local-clean-wide", CGSize(width: 1440, height: 900), { _ in }),
         ("code-no-sidebars-compact", CGSize(width: 960, height: 640), { store in
             store.sidebarVisible = false
             store.review.showTree = false
         }),
     ]
-    for scenario in scenarios {
+    let project = try LocalFixture()
+    let recent = UserDefaults.standard.stringArray(forKey: "localProjects")
+    defer {
+        project.remove()
+        UserDefaults.standard.set(recent, forKey: "localProjects")
+    }
+    UserDefaults.standard.removeObject(forKey: FileGrouping.preferenceKey)
+    // Windows settle side by side, a few at a time. The grouping choice is one shared
+    // preference, so scenarios that change it run alone at the end.
+    let alone = scenarios.filter { $0.name.contains("grouped") }, together = scenarios.filter { !$0.name.contains("grouped") }
+    for start in stride(from: 0, to: together.count, by: 5) {
+        let batch = together[start..<min(start + 5, together.count)].map { scenario in
+            Task { @MainActor in try await render(scenario, project: project, to: output) }
+        }
+        for task in batch { try await task.value }
+    }
+    for scenario in alone {
         UserDefaults.standard.removeObject(forKey: FileGrouping.preferenceKey)
-        let store = Workspace(client: GitHubClient(cli: FixtureCLI()))
-        await store.refresh()
-        if scenario.name == "code-grouped-ai-done-wide", let item = store.items.first(where: { $0.pr.number == 482 }) {
-            store.review.grouping = .ai
-            try saveFixtureAIGroups(for: item, files: try await store.client.files(on: item, commit: nil).map(\.filename))
-        }
-        store.selection = store.items.first { $0.pr.number == 482 }?.id
-        let controls = WindowControls()
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: scenario.size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.isReleasedWhenClosed = false
-        let root = FixtureRoot(store: store, controls: controls)
-        .foregroundStyle(Ink.text).tint(Ink.blue).preferredColorScheme(.dark)
-        .ignoresSafeArea(.container, edges: .top)
-        .background(WindowReader(controls: controls))
-        window.contentView = NSHostingView(rootView: root)
-        window.setFrame(CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: scenario.size), display: false)
-        window.orderFrontRegardless()
-        try await settle(seconds: 1.2)
-        scenario.setup(store)
-        // Distances from the very top: past the PR header, and halfway through it.
-        if let distance: CGFloat = ["code-scrolled-wide": 190, "code-midscroll-wide": 42][scenario.name] {
-            let scroll = try #require(findDiffScroll(window.contentView))
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: distance - scroll.contentInsets.top))
-            scroll.reflectScrolledClipView(scroll.contentView)
-            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
-        }
-        try await settle(seconds: 0.9)
-        try snapshot(window, to: output.appendingPathComponent(scenario.name + ".png"))
-        window.orderOut(nil)
-        window.close()
+        try await render(scenario, project: project, to: output)
     }
 
     UserDefaults.standard.removeObject(forKey: FileGrouping.preferenceKey)
@@ -130,8 +116,17 @@ import Testing
     store.selection = store.items.first { $0.pr.number == 482 }?.id
     await store.review.loadFiles(store.selected!, client: store.client)
     await store.review.loadCommits(store.selected!, client: store.client)
+    UserDefaults.standard.set([project.folder.path], forKey: "localProjects")
     try await renderPanel(SearchPalette(mode: .global, store: store) {}, size: CGSize(width: 760, height: 520),
                           to: output.appendingPathComponent("palette-global.png"))
+    await store.openLocalProject(project.folder.path)
+    await store.local.loadBranches()
+    try await renderPanel(SearchPalette(mode: .heads, store: store) {}, size: CGSize(width: 760, height: 520),
+                          to: output.appendingPathComponent("palette-heads.png"))
+    try await renderPanel(SearchPalette(mode: .branches, store: store) {}, size: CGSize(width: 760, height: 520),
+                          to: output.appendingPathComponent("palette-branches.png"))
+    store.selection = store.items.first { $0.pr.number == 482 }?.id
+    await store.review.loadFiles(store.selected!, client: store.client)
     try await renderPanel(SearchPalette(mode: .files, store: store) {}, size: CGSize(width: 760, height: 520),
                           to: output.appendingPathComponent("palette-files.png"))
     let reply = """
@@ -159,6 +154,55 @@ import Testing
     try await renderPanel(PRLauncherView(store: store, canOpen: { true }, open: { _ in }, dismiss: {})
         .frame(width: 700, height: 420), size: CGSize(width: 820, height: 540),
                           to: output.appendingPathComponent("launcher.png"))
+}
+
+private typealias RenderScenario = (name: String, size: CGSize, setup: @MainActor (Workspace) -> Void)
+
+@MainActor private func render(_ scenario: RenderScenario, project: LocalFixture, to output: URL) async throws {
+    let store = Workspace(client: GitHubClient(cli: FixtureCLI()))
+    await store.refresh()
+    if scenario.name == "code-grouped-ai-done-wide", let item = store.items.first(where: { $0.pr.number == 482 }) {
+        store.review.grouping = .ai
+        try saveFixtureAIGroups(for: item, files: try await store.client.files(on: item, commit: nil).map(\.filename))
+    }
+    let clean = scenario.name == "local-clean-wide" ? try LocalFixture(name: "orbit-api") : nil
+    defer { clean?.remove() }
+    if scenario.name.hasPrefix("local") {
+        if let clean { try clean.commit("Finish"); try clean.git("branch", "same") }
+        await store.openLocalProject((clean ?? project).folder.path)
+        if scenario.name == "local-branch-wide" { await store.local.show(branch: "refs/heads/feat/card-grid") }
+        if clean != nil { await store.local.compare(with: "refs/heads/same") }
+    } else {
+        store.selection = store.items.first { $0.pr.number == 482 }?.id
+    }
+    let controls = WindowControls()
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: scenario.size),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.isReleasedWhenClosed = false
+    let root = FixtureRoot(store: store, controls: controls)
+    .foregroundStyle(Ink.text).tint(Ink.blue).preferredColorScheme(.dark)
+    .ignoresSafeArea(.container, edges: .top)
+    .background(WindowReader(controls: controls))
+    window.contentView = NSHostingView(rootView: root)
+    window.setFrame(CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: scenario.size), display: false)
+    window.orderFrontRegardless()
+    try await settle(seconds: 1.2)
+    scenario.setup(store)
+    // Distances from the very top: past the PR header, and halfway through it.
+    if let distance: CGFloat = ["code-scrolled-wide": 190, "code-midscroll-wide": 42][scenario.name] {
+        let scroll = try #require(findDiffScroll(window.contentView))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: distance - scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+    }
+    try await settle(seconds: 0.9)
+    try snapshot(window, to: output.appendingPathComponent(scenario.name + ".png"))
+    window.orderOut(nil)
+    window.close()
 }
 
 /// Reads the header height inside `body`, like the app's scene, so it follows the traffic lights.

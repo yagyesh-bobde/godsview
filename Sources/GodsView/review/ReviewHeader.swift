@@ -3,7 +3,7 @@ import SwiftUI
 import GitHubCore
 
 struct ReviewHeader: View {
-    static let expandedHeight: CGFloat = 132
+    static let expandedHeight: CGFloat = 108
     static let compactHeight: CGFloat = 54
     let item: InboxItem
     let store: Workspace
@@ -12,7 +12,7 @@ struct ReviewHeader: View {
     private var review: ReviewSession { store.review }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 3 : 6) {
+        VStack(alignment: .leading, spacing: compact ? 3 : 8) {
             HStack(spacing: 5) {
                 if !compact {
                     Text(pr.repository.nameWithOwner)
@@ -56,33 +56,22 @@ struct ReviewHeader: View {
                     Text(relative(pr.updatedAt)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
                         .help(pr.updatedAt.formatted(date: .abbreviated, time: .shortened))
                 }
-                if compact { branches }
+                branches
                 Spacer(minLength: 6)
-                if compact { files }
-                else {
-                    CopyReviewValue("gh pr checkout \(pr.number)", help: "Copy checkout command")
-                        .layoutPriority(-1)
-                }
-            }.frame(height: 20)
-            if !compact {
-                HStack {
-                    branches
-                    Spacer(minLength: 6)
-                    files
-                }.frame(height: 22)
-            }
+                files
+            }.frame(height: 22)
         }
         .font(.system(size: compact ? 11 : 12))
         .padding(.horizontal, 16)
         .padding(.vertical, compact ? 4 : 10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: compact ? Self.compactHeight : Self.expandedHeight, alignment: .center)
-        .background(.black)
+        .background(Ink.detail)
     }
 
     private var title: some View {
         Text(pr.title)
-            .font(.system(size: compact ? 13 : 17, weight: .semibold))
+            .font(.system(size: compact ? 13 : 17, weight: .medium))
             .foregroundStyle(Ink.text)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -140,7 +129,7 @@ struct CopyReviewValue: View {
                 .overlay {
                     if copied { Text("Copied").foregroundStyle(Ink.text).lineLimit(1) }
                 }
-                .font(.custom("Menlo", size: 11))
+                .font(.system(size: 11, design: .monospaced))
                 .padding(.horizontal, 3).padding(.vertical, 2)
                 .background(.white.opacity(copied ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 4))
         }

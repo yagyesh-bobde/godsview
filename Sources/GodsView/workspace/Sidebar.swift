@@ -33,14 +33,14 @@ struct Sidebar: View {
                                     if !collapsed.insert(repo).inserted { collapsed.remove(repo) }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold))
+                                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .medium))
                                             .rotationEffect(.degrees(collapsed.contains(repo) ? 0 : 90))
                                             .frame(width: 10)
                                         Text(repo).lineLimit(1).truncationMode(.middle)
                                         Spacer(minLength: 0)
                                         Text("\(entries.count)").font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                             .foregroundStyle(Ink.faint)
-                                    }.font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.dim).padding(.leading, 9).padding(.trailing, 8)
+                                    }.font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.dim).padding(.leading, 9).padding(.trailing, 8)
                                         .frame(height: store.sidebarWidth < 240 ? 24 : 26).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                     .accessibilityLabel(repo + ", \(entries.count) pull requests")
@@ -130,7 +130,7 @@ struct Sidebar: View {
                 .accessibilityLabel("Search workspace")
             HStack(spacing: 6) {
                 queuePicker(compact: false)
-                Text("\(store.visible.count)").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                Text("\(store.visible.count)").font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(Ink.dim).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 17)
                     .background(Color.white.opacity(0.06), in: Capsule())
                 Spacer()
@@ -169,7 +169,7 @@ struct Sidebar: View {
             if compact { Image(systemName: store.queue.symbol) }
             else { Text(store.queue == .inbox ? "Pull requests" : store.queue.title).lineLimit(1) }
         }.fixedSize()
-            .font(.system(size: 13, weight: .semibold)).help(store.queue.title)
+            .font(.system(size: 13, weight: .medium)).help(store.queue.title)
             .accessibilityLabel("Pull request queue, " + store.queue.title)
     }
 
@@ -204,17 +204,17 @@ private struct SidebarPRRow: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: item.pr.isDraft ? "pencil.circle" : "arrow.triangle.pull")
-                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(item.pr.isDraft ? Ink.faint : Ink.green)
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(item.pr.isDraft ? Ink.faint : Ink.green)
                     .frame(width: 14).padding(.top, 2)
                     .overlay {
                         if let number = shortcutNumber {
-                            Text("\(number)").font(.system(size: 11, weight: .bold, design: .monospaced))
+                            Text("\(number)").font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Ink.text).frame(width: 19, height: 18).background(Ink.selection, in: RoundedRectangle(cornerRadius: 4))
                                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.dim))
                         }
                     }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.pr.title).lineLimit(1).truncationMode(.tail).font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    Text(item.pr.title).lineLimit(1).truncationMode(.tail).font(.system(size: 12.5, weight: selected ? .medium : .regular))
                         .foregroundStyle(selected || hovered ? Ink.text : Ink.prose)
                     HStack(spacing: 6) {
                         Text(verbatim: "#\(item.pr.number)").font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -226,15 +226,9 @@ private struct SidebarPRRow: View {
             }.padding(.leading, 10).padding(.trailing, 8).padding(.vertical, compact ? 5 : 7)
                 .background {
                     if selected {
-                        shape.fill(Ink.selection).overlay(shape.strokeBorder(Color.white.opacity(0.08)))
+                        shape.fill(Ink.selection)
                     } else if hovered {
                         shape.fill(Color.white.opacity(0.04))
-                    }
-                }
-                .overlay(alignment: .leading) {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 1.5).fill(Ink.blue).frame(width: 2.5, height: compact ? 16 : 20)
-                            .offset(x: 2)
                     }
                 }
                 .contentShape(shape)

@@ -23,12 +23,13 @@ struct DetailView: View {
     var body: some View {
         @Bindable var review = store.review
         VStack(alignment: .leading, spacing: 0) {
-            if review.tab == .code || store.focusingFile {
+            if review.tab == .code || store.focusingFile || item.local != nil {
                 // In Code, the header sits over the diff column only and scrolls away with it,
                 // while the file tree and T3 run the full height beside it and never move.
                 CodeReviewView(item: item, store: store, toggleFullScreen: toggleFullScreen) {
                     if !store.focusingFile {
-                        reviewChrome(scrolling: true)
+                        if let local = item.local { LocalReviewHeader(local: local, store: store) }
+                        else { reviewChrome(scrolling: true) }
                     }
                 }
                 .transition(.opacity)
@@ -69,6 +70,7 @@ struct DetailView: View {
         .task(id: "\(item.pr.diffRevision)/\(review.retry)") { await review.loadCommits(item, client: store.client) }
         .task(id: "\(item.pr.diffRevision)/\(review.commit ?? "all")/\(review.retry)") { await review.loadFiles(item, client: store.client) }
         .task(id: "\(item.id)/\(item.pr.updatedAt.timeIntervalSinceReferenceDate)/\(reload)/\(retries)") {
+            guard item.local == nil else { return }
             if comments == nil { comments = await store.disk?.conversation(item.id) }
             async let loadedComments: () = loadComments()
             async let loadedChecks: () = loadChecks()
@@ -106,7 +108,7 @@ struct DetailView: View {
                 ReviewHeader(item: item, store: store, compact: false)
             }
             tabBar
-        }.background(.black)
+        }.background(Ink.detail)
     }
 
     private var tabBar: some View {
@@ -272,7 +274,7 @@ private struct PullRequestDescription: View {
                 .buttonStyle(ActionButtonStyle(kind: .ghost, height: ControlSize.small))
                 .keyboardShortcut(.cancelAction).disabled(saving)
             Button("Save") { save(text) }
-                .buttonStyle(ActionButtonStyle(kind: .primary(Ink.green), height: ControlSize.small))
+                .buttonStyle(ActionButtonStyle(kind: .primary(Ink.text), height: ControlSize.small))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(saving || text == current)
         }

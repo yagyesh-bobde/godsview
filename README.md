@@ -27,6 +27,18 @@ If you already use `gh`, GodsView discovers your existing accounts. To connect a
 - Bookmark a PR to find it under **Saved** while it is in your open inbox. **Comment** shows the posting identity and accepts GitHub Markdown.
 - Each refresh loads up to 50 recently updated open PRs per queue per account. The footer indicates when GitHub has more results. Click the external-link icon to open the full PR.
 
+## Comparing local work
+
+Press **⌘K**, type a project name and press Return to see your work on this Mac, before you push or open a PR. The diff holds everything that differs from the branch you compare with: commits, uncommitted edits and new files Git does not ignore. Like a PR, it starts where your branch left the other one.
+
+- **Projects** lists folders you opened before and the T3 project folders from Settings. Choose **Compare another folder…** in ⌘K, or **Compare Local Project…** in the menu bar, to add one.
+- Click the branch beside **Compared with**, or press **⇧⌘K**, to compare with another local or remote branch. GodsView remembers the choice for each project. It starts with the remote’s default branch. Choose the branch you are on to see uncommitted changes only.
+- To compare two branches, click the large branch name at the top and pick the branch to read. Nothing is checked out. **Your files now** in that list brings your own work back.
+- The diff updates when you return to GodsView or click **Refresh**. GodsView does not fetch, so a remote branch is as fresh as your last `git fetch`.
+- **Viewed** ticks stay on this Mac and clear when the file changes. Comments, T3 and AI grouping need a PR.
+
+GodsView never writes to your repository. It records the current files in a private folder, `~/Library/Caches/GodsView/LocalSnapshots`, and removes copies unused for two days.
+
 ## Reviewing code
 
 The window header shows the repository and current PR. Drag its background to move GodsView between displays, or double-click it to enter or leave macOS fullscreen. Open the PR title menu to switch PRs within that repository.
@@ -54,7 +66,8 @@ Choose **All commits** above the diff to search the PR history by message or SHA
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘K or ⇧⌘F | Search loaded PRs across accounts, commands, and the current review's paths and commits |
+| ⌘K or ⇧⌘F | Search loaded PRs across accounts, local projects, commands, and the current review's paths and commits |
+| ⇧⌘K | Choose the branch a local project is compared with |
 | ⇧⌘L | Show or hide the floating PR launcher from any app while GodsView is running |
 | ⌘P | Jump to a changed file in the current diff |
 | ⇧⌘O | Search or switch commits |
@@ -101,4 +114,4 @@ It starts an incremental SwiftPM debug build, installs it in `dist/GodsView.app`
 
 The SwiftUI workspace and account state live in `Sources/GodsView`. `Sources/GitHubCore` owns GitHub CLI execution, per-account authentication, and API decoding. Account requests run concurrently. Each request obtains its credential from `gh` and passes it through the child process environment. The app stores the inbox, conversations, and recently viewed diffs in the user’s macOS Caches directory. Full-file blobs stay in memory. Preferences hold saved PR identifiers, the last selection, and integration settings. Your global CLI account selection stays intact.
 
-The repository sidebar, tabbed PR workspace, right-hand file tree, commit scope, and command palette follow the desktop review layout in [T3 Code](https://github.com/pingdotgg/t3code).
+The repository sidebar, tabbed PR workspace, right-hand file tree, commit scope, and command palette follow the desktop review layout in [T3 Code](https://github.com/pingdotgg/t3code). Colours, type and controls follow the Codex desktop app; see [DESIGN.md](DESIGN.md).

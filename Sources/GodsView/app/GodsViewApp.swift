@@ -48,6 +48,9 @@ struct GodsViewApp: App {
                     SearchPalette(mode: mode, store: store) { controls.toggleFileFocus(store) }
                 }
                 .onOpenURL(perform: openPullRequestLink)
+                .alert("Couldn’t open project", isPresented: Binding(get: { store.local.openError != nil }, set: { if !$0 { store.local.openError = nil } })) {
+                    Button("OK", role: .cancel) { store.local.openError = nil }
+                } message: { Text(store.local.openError ?? "") }
                 .alert("Couldn’t open pull request", isPresented: Binding(get: { linkError != nil }, set: { if !$0 { linkError = nil } })) {
                     Button("OK", role: .cancel) { linkError = nil }
                 } message: { Text(linkError ?? "") }
@@ -55,6 +58,7 @@ struct GodsViewApp: App {
                     if note.object as? NSWindow === controls.window { store.focusingFile = false }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    if store.reviewingLocal { Task { await store.local.refresh() } }
                     if let checked = store.lastRefresh, Date().timeIntervalSince(checked) > 60 {
                         Task { await store.refresh() }
                     }
@@ -79,6 +83,7 @@ struct GodsViewApp: App {
                     store.systemSearchLabel = $1
                 }
 
+                .task { if store.reviewingLocal { await store.local.refresh() } }
                 .task {
                     while !Task.isCancelled {
                         await store.refresh()
@@ -95,6 +100,11 @@ struct GodsViewApp: App {
                 Button("Global Search…") { store.palette = .global }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Open Changed File…") { store.palette = .files }.keyboardShortcut("p").disabled(store.selected == nil)
                 Button("Choose Commit…") { store.palette = .commits }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(store.selected == nil)
+                Button("Compare Local Project…") { store.chooseLocalProject() }
+                Button("Show Another Branch…") { store.chooseShownBranch() }.disabled(!store.reviewingLocal)
+                Button("Choose Compare Branch…") { store.chooseCompareBranch() }.keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(!store.reviewingLocal)
+                Button("Refresh Local Changes") { Task { await store.local.refresh() } }.disabled(!store.reviewingLocal || store.local.refreshing)
                 Button("Find in File…") {
                     store.review.tab = .code
                     if store.review.singleFile || store.focusingFile {
@@ -107,13 +117,13 @@ struct GodsViewApp: App {
                 }.keyboardShortcut("f").disabled(store.review.selectedFile == nil)
                 Divider()
                 Button("Comment on Selected Lines…") { NotificationCenter.default.post(name: .commentOnSelectedLines, object: nil) }
-                    .keyboardShortcut("c", modifiers: [.command, .option]).disabled(store.selected == nil || store.review.tab != .code)
+                    .keyboardShortcut("c", modifiers: [.command, .option]).disabled(store.selected == nil || store.reviewingLocal || store.review.tab != .code)
                 Button(store.codeFocused ? "Restore Sidebars" : "Hide Sidebars") { store.review.tab = .code; store.toggleCodeFocus() }
                     .keyboardShortcut("b", modifiers: [.command, .option]).disabled(store.selected == nil || store.focusingFile)
                 Button("Toggle Changed Files Sidebar") { store.review.tab = .code; store.toggleTree() }
                     .keyboardShortcut("b").disabled(store.selected == nil)
                 Button("Toggle T3 Panel") { store.review.toggleT3() }
-                    .keyboardShortcut("l").disabled(store.selected == nil || store.focusingFile)
+                    .keyboardShortcut("l").disabled(store.selected == nil || store.reviewingLocal || store.focusingFile)
                 Button("Toggle Pull Requests Sidebar") { store.togglePullRequestSidebar() }
                     .keyboardShortcut("b", modifiers: [.command, .shift])
                     .disabled(!store.pullRequestSidebarEnabled || store.focusingFile)

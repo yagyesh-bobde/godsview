@@ -11,6 +11,10 @@ extension GitHubClient {
     /// The revision a file is compared against: the selected commit's first parent, or the
     /// PR's merge base.
     public func previousRevision(on item: InboxItem, commit: String?) async throws -> String? {
+        if let local = item.repositoryOnDisk {
+            if let commit { return try await local.parent(of: commit) }
+            return item.pr.baseRefOid
+        }
         let repo = "repos/" + item.pr.repository.nameWithOwner
         struct Ref: Decodable { let sha: String }
         if let commit {
@@ -30,6 +34,7 @@ extension GitHubClient {
     public func previousContents(of file: ChangedFile, on item: InboxItem, commit: String?) async throws -> Data? {
         guard file.status != "added", let revision = try await previousRevision(on: item, commit: commit) else { return nil }
         let path = file.previousFilename ?? file.filename
+        if let local = item.repositoryOnDisk { return try await local.contents(of: path, at: revision) }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~/"))
         guard let escaped = path.addingPercentEncoding(withAllowedCharacters: allowed) else {
             throw CLIError("Couldn’t read the previous file path.")
@@ -40,7 +45,8 @@ extension GitHubClient {
 
     /// The file's blob as raw bytes, for binary files such as images.
     public func blobData(of file: ChangedFile, on item: InboxItem) async throws -> Data {
-        try await read(["-H", "Accept: application/vnd.github.raw+json",
+        if let local = item.repositoryOnDisk { return try await local.blob(file.sha) }
+        return try await read(["-H", "Accept: application/vnd.github.raw+json",
                         "repos/\(item.pr.repository.nameWithOwner)/git/blobs/\(file.sha)"], as: item.account)
     }
 

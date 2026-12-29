@@ -470,7 +470,7 @@ struct DiffStream: NSViewRepresentable {
 
         /// The selected lines of one file, quoted for an Ask T3 question.
         private func askQuestion(_ selection: IndexSet, column: DiffColumn) -> String? {
-            guard UserDefaults.standard.bool(forKey: "t3MCPEnabled"), T3MCP.executable != nil,
+            guard item?.local == nil, UserDefaults.standard.bool(forKey: "t3MCPEnabled"), T3MCP.executable != nil,
                   let snapshot, let rows, let first = selection.first,
                   let start = rows.location(first) else { return nil }
             let picked = selection.compactMap { row in
@@ -597,6 +597,8 @@ struct DiffStream: NSViewRepresentable {
             header.markViewed = { review.toggleViewed(path, item: item, client: client, extend: NSEvent.modifierFlags.contains(.shift)) }
             let target = review.commentTarget(path: path, range: nil, item: item)
             header.commentButton.isEnabled = target != nil
+            header.commentButton.isHidden = item.local != nil
+            header.viewedButton.toolTip = item.local == nil ? "Mark this file as viewed on GitHub" : "Mark this version of the file as viewed"
             header.comment = { review.fileComment = target }
         }
 
@@ -645,11 +647,11 @@ struct DiffStream: NSViewRepresentable {
             } else {
                 columns = [.unified: code(index, column: .unified)]
             }
+            let commentable = item?.local == nil && (line.old != nil || line.new != nil)
             view.display(columns, text: line.spokenLabel, digits: snapshot.lineDigits[loc.file],
-                         fontSize: fontSize, wraps: options.wraps, commentable: line.old != nil || line.new != nil)
+                         fontSize: fontSize, wraps: options.wraps, commentable: commentable)
             view.toolTip = line.coordinates
             configureEditor(view, row: row)
-            let commentable = line.old != nil || line.new != nil
             view.setAccessibilityCustomActions(commentable ? [NSAccessibilityCustomAction(name: "Comment on line") { [weak self] in
                 self?.openEditor(IndexSet(integer: row), column: columns[.unified] != nil ? .unified : columns[.new] != nil ? .new : .old) ?? false
             }] : [])
@@ -1238,11 +1240,11 @@ private final class DiffTextRow: NSTableRowView {
     }
 
     private func drawSpacer(in frame: NSRect, context: CGContext) {
-        CodeTheme.color(0x0B0B0B).setFill()
+        CodeTheme.color(0x1C1C1C).setFill()
         frame.fill()
         context.saveGState()
         context.clip(to: NSRect(x: frame.minX + gutterWidth, y: 0, width: max(0, frame.width - gutterWidth), height: frame.height))
-        context.setStrokeColor(CodeTheme.color(0x1B1B1B).cgColor)
+        context.setStrokeColor(CodeTheme.color(0x2A2A2A).cgColor)
         context.setLineWidth(1)
         var x = frame.minX - frame.height
         while x < frame.maxX {
@@ -1442,7 +1444,7 @@ private final class DiffHeader: NSView {
         right -= 7
         actionDivider.frame = NSRect(x: right, y: mid(12), width: 1, height: 12)
         right -= 6
-        for chip in [commentButton, fileButton] {
+        for chip in [commentButton, fileButton] where !chip.isHidden {
             let size = chip.intrinsicContentSize
             right -= size.width
             chip.frame = NSRect(x: right, y: mid(size.height), width: size.width, height: size.height)
@@ -1564,9 +1566,9 @@ final class ChipButton: NSButton {
         let iconRect = NSRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
         if toggles {
             let box = NSBezierPath(roundedRect: iconRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-            (on ? CodeTheme.color(0x0D281E) : CodeTheme.color(0x090909)).setFill()
+            (on ? CodeTheme.color(0x1D2D23) : CodeTheme.color(0x212121)).setFill()
             box.fill()
-            (on ? CodeTheme.additionNumber : CodeTheme.color(0x252525)).setStroke()
+            (on ? CodeTheme.additionNumber : CodeTheme.color(0x4F4F4F)).setStroke()
             box.stroke()
         }
         if !toggles || on {

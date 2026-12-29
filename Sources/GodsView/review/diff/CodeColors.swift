@@ -9,15 +9,15 @@ enum CodeColors {
     private static let hashExtensions: Set<String> = ["py", "rb", "sh", "bash", "zsh", "yaml", "yml", "toml"]
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mdx"]
 
-    private static let comment = CodeTheme.color(0x737373)
-    private static let literal = CodeTheme.color(0x5ECC71)
+    private static let comment = CodeTheme.color(0x8F8F8F)
+    private static let literal = CodeTheme.color(0x40C977)
     private static let keyword = CodeTheme.color(0xFF678D)
     private static let typeName = CodeTheme.color(0xD568EA)
     private static let number = CodeTheme.color(0x68CDF2)
     private static let constant = CodeTheme.color(0xFFD452)
     private static let identifier = CodeTheme.color(0xFFA359)
-    private static let function = CodeTheme.color(0x9D6AFB)
-    private static let punctuation = CodeTheme.color(0x636363)
+    private static let function = CodeTheme.color(0xAD7BF9)
+    private static let punctuation = CodeTheme.color(0x8F8F8F)
     private static let operation = CodeTheme.color(0x08C0EF)
     private static let heading = CodeTheme.color(0xFF855E)
 

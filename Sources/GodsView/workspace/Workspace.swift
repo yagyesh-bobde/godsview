@@ -9,10 +9,12 @@ final class Workspace {
     private let reviewCache: ReviewCache
     let disk: WorkspaceDisk?
     private let preferences: UserDefaults?
+    let local: LocalReview
     init(client: GitHubClient = GitHubClient(), disk: WorkspaceDisk? = nil, preferences: UserDefaults? = nil) {
         self.client = client
         self.disk = disk
         self.preferences = preferences
+        local = LocalReview(preferences: preferences)
         reviewCache = ReviewCache(disk: disk)
         review = ReviewSession(cache: reviewCache)
         hiddenRepositories = Set(preferences?.stringArray(forKey: "hiddenRepositories") ?? [])
@@ -29,9 +31,12 @@ final class Workspace {
             lastRefresh = snapshot.lastRefresh
             let previous = preferences?.string(forKey: "selectedPullRequest")
             let candidates = scoped + [linkedRow].compactMap { $0 }
-            selection = candidates.first { $0.id == previous }?.id ?? candidates.first?.id
+            selection = (candidates + [local.item].compactMap { $0 }).first { $0.id == previous }?.id ?? candidates.first?.id
             hasCheckedInbox = snapshot.lastRefresh != nil || !snapshot.items.isEmpty
+        } else if let item = local.item, item.id == preferences?.string(forKey: "selectedPullRequest") {
+            selection = item.id
         }
+        review.isLocal = reviewingLocal
     }
     var accounts: [Account] = []
     var items: [InboxItem] = []
@@ -44,6 +49,7 @@ final class Workspace {
         didSet {
             if selection != oldValue {
                 review = ReviewSession(cache: reviewCache)
+                review.isLocal = reviewingLocal
                 preferences?.set(selection, forKey: "selectedPullRequest")
             }
         }
@@ -142,6 +148,42 @@ final class Workspace {
 
     var selected: InboxItem? {
         items.first { $0.id == selection } ?? (linkedItem?.id == selection ? linkedItem : nil)
+            ?? (reviewingLocal ? local.item : nil)
+    }
+
+    /// Whether the window shows work from a folder on this Mac instead of a pull request.
+    var reviewingLocal: Bool { selection != nil && local.item?.id == selection }
+
+    func openLocalProject(_ folder: String) async {
+        if await local.open(folder) { selection = local.item?.id }
+    }
+
+    /// Asks for a folder first. Used for projects GodsView does not know yet.
+    func chooseLocalProject() {
+        if let folder = LocalProjects.chooseFolder() { Task { await openLocalProject(folder) } }
+    }
+
+    func chooseCompareBranch() {
+        guard reviewingLocal else { return }
+        palette = .branches
+        Task { await local.loadBranches() }
+    }
+
+    /// Asks which branch to read, for comparing two branches without checking either out.
+    func chooseShownBranch() {
+        guard reviewingLocal else { return }
+        palette = .heads
+        Task { await local.loadBranches() }
+    }
+
+    func showLocal(branch ref: String?) {
+        review.selectCommit(nil)
+        Task { await local.show(branch: ref) }
+    }
+
+    func compareLocal(with ref: String) {
+        review.selectCommit(nil)
+        Task { await local.compare(with: ref) }
     }
     var linkedRow: InboxItem? {
         guard let linkedItem, !isHidden(linkedItem), (scope == nil || scope == linkedItem.account), queue == .inbox, query.isEmpty,

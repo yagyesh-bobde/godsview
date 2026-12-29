@@ -5,7 +5,7 @@ import Observation
 
 enum ReviewTab: String, Codable, CaseIterable { case summary = "Summary", discussion = "Discussion", code = "Code" }
 enum FileMode: String, Codable, CaseIterable { case diff = "Diff", source = "File" }
-enum PaletteMode: String, Identifiable { case global, files, commits; var id: Self { self } }
+enum PaletteMode: String, Identifiable { case global, files, commits, branches, heads; var id: Self { self } }
 
 enum ReviewSheet: String, Identifiable {
     case comment, close, merge
@@ -35,7 +35,11 @@ final class ReviewSession {
         else { openT3() }
     }
 
+    /// Local work has no pull request, so GitHub comments and T3's PR tools do not apply.
+    var isLocal = false
+
     func openT3(_ request: T3PaneRequest = .ask(nil)) {
+        guard !isLocal else { return }
         tab = .code
         referencesVisible = false
         t3Visible = true
@@ -49,7 +53,7 @@ final class ReviewSession {
         tab = .code
         t3Visible = false
         referencesVisible = true
-        let repository = item.pr.repository.nameWithOwner
+        let repository = item.local?.folder ?? item.pr.repository.nameWithOwner
         if let references, references.name == name, references.commit == sha, references.repository == repository,
            case .done = references.phase { return }
         references?.cancel()
@@ -59,7 +63,7 @@ final class ReviewSession {
     }
     func askAbout(_ text: String) { openT3(.ask(text)) }
     func commentTarget(path: String, range: ReviewLineRange?, item: InboxItem) -> FileCommentTarget? {
-        guard loadedScope == (commit ?? item.pr.diffRevision), let sha = commit ?? item.pr.headRefOid,
+        guard item.local == nil, loadedScope == (commit ?? item.pr.diffRevision), let sha = commit ?? item.pr.headRefOid,
               snapshot?.indices[path] != nil else { return nil }
         return FileCommentTarget(path: path, commit: sha, range: range)
     }
@@ -257,6 +261,7 @@ final class ReviewSession {
             loadedScope = requested ?? item.pr.diffRevision
             source = loaded
             aiGroups.show(item)
+            if let local = item.local, requested == nil { cache.viewed(on: item).show(loaded.files, in: local) }
             arrange()
             fileFolds = fileFolds.filter { loaded.indices[$0.key] != nil }
             let result = snapshot?.files ?? loaded.files

@@ -23,15 +23,26 @@ struct SearchPalette: View {
     let toggleFullScreen: () -> Void
     @State private var query = ""
     @State private var cursor = 0
-    @State private var inputFocused = false
     /// The result group the palette is narrowed to; nil shows every group.
     @State private var scope: String?
+    @State private var projects: [LocalProject] = LocalProjects.all()
 
     private var title: String {
         switch mode {
-        case .global: "Search pull requests, files, commits, and commands…"
+        case .global: "Search pull requests, projects, files, and commands…"
         case .files: "Open a changed file by name or path…"
         case .commits: "Find a commit by message or SHA…"
+        case .branches: "Compare \(store.local.item?.local?.name ?? "project") with a branch…"
+        case .heads: "Show a branch of \(store.local.item?.local?.name ?? "project")…"
+        }
+    }
+    private var place: String {
+        switch mode {
+        case .global: "Workspace"
+        case .files: "Changed files"
+        case .commits: store.reviewingLocal ? "Branch history" : "PR history"
+        case .branches: "Remembered for this project"
+        case .heads: "Nothing is checked out"
         }
     }
     private var results: [SearchHit] {
@@ -64,6 +75,43 @@ struct SearchPalette: View {
                 }
             }
         }
+        if mode == .global {
+            for project in query.isEmpty && scope == nil ? Array(projects.prefix(4)) : projects {
+                add("project/" + project.id, "Projects", "folder", project.name, project.path,
+                    searchText: "local diff compare", help: project.folder) {
+                    Task { await store.openLocalProject(project.folder) }
+                }
+            }
+            add("project/other", "Projects", "folder.badge.plus", "Compare another folder…", "", searchText: "local project diff") {
+                // The folder window opens once this sheet has closed.
+                DispatchQueue.main.async { store.chooseLocalProject() }
+            }
+        }
+        if mode == .branches {
+            let base = store.local.item?.local?.base
+            for remote in [false, true] {
+                for branch in store.local.branches where branch.remote == remote {
+                    add("branch/" + branch.id, remote ? "Remote branches" : "Local branches", "arrow.triangle.branch", branch.title,
+                        branch.current ? "Current branch · uncommitted changes only" : branch.updatedAt.map(relative) ?? "",
+                        badge: branch.ref == base ? "Selected" : nil, tint: branch.ref == base ? Ink.blue : Ink.dim, help: branch.title) {
+                        store.compareLocal(with: branch.ref)
+                    }
+                }
+            }
+        }
+        if mode == .heads {
+            let shown = store.local.item?.local
+            add("head/now", "This Mac", "laptopcomputer", "Your files now", "Current branch and uncommitted changes",
+                badge: shown?.head == nil ? "Selected" : nil, tint: shown?.head == nil ? Ink.blue : Ink.dim) { store.showLocal(branch: nil) }
+            for remote in [false, true] {
+                for branch in store.local.branches where branch.remote == remote {
+                    let selected = branch.ref == shown?.head
+                    add("head/" + branch.id, remote ? "Remote branches" : "Local branches", "arrow.triangle.branch", branch.title,
+                        branch.updatedAt.map(relative) ?? "", badge: selected ? "Selected" : nil, tint: selected ? Ink.blue : Ink.dim,
+                        help: branch.title) { store.showLocal(branch: branch.ref) }
+                }
+            }
+        }
         // Commands come right after pull requests so they are discoverable without a query.
         if mode == .global {
             add("refresh", "Commands", "arrow.clockwise", "Refresh inbox", "Sync GitHub accounts") { Task { await store.refresh() } }
@@ -71,6 +119,13 @@ struct SearchPalette: View {
                 add("sidebar", "Commands", "sidebar.right", "Toggle pull requests sidebar", "", shortcut: "⇧ ⌘ B") {
                     store.togglePullRequestSidebar()
                 }
+            }
+            if store.reviewingLocal {
+                add("show-branch", "Commands", "arrow.triangle.branch", "Show another branch…", store.local.item?.local?.branch ?? "",
+                    searchText: "compare two branches") { DispatchQueue.main.async { store.chooseShownBranch() } }
+                add("compare", "Commands", "arrow.triangle.branch", "Choose compare branch…", store.local.item?.local?.baseTitle ?? "",
+                    shortcut: "⇧ ⌘ K") { DispatchQueue.main.async { store.chooseCompareBranch() } }
+                add("refresh-local", "Commands", "arrow.clockwise", "Refresh local changes", "") { Task { await store.local.refresh() } }
             }
             if store.selected != nil {
                 add("focus", "Commands", "rectangle.center.inset.filled", store.codeFocused ? "Restore sidebars" : "Hide sidebars",
@@ -82,7 +137,7 @@ struct SearchPalette: View {
                 add("tree", "Commands", "sidebar.left", "Toggle changed files sidebar", "", shortcut: "⌘ B") {
                     review.tab = .code; store.toggleTree()
                 }
-                if !store.focusingFile {
+                if !store.focusingFile, !store.reviewingLocal {
                     add("t3", "Commands", "sparkles", "Toggle T3 panel", "", shortcut: "⌘ L",
                         searchText: "Ask T3", review.toggleT3)
                 }
@@ -103,7 +158,7 @@ struct SearchPalette: View {
                 }
             }
         }
-        if mode != .commits {
+        if mode == .global || mode == .files {
             for file in FileSearch.matches(review.files, query: query) {
                 let name = (file.filename as NSString).lastPathComponent
                 let folder = (file.filename as NSString).deletingLastPathComponent
@@ -115,8 +170,8 @@ struct SearchPalette: View {
                 }
             }
         }
-        if mode != .files {
-            if mode == .commits { add("all", "Scope", "square.stack.3d.up", "All commits", "Whole pull request") { review.selectCommit(nil) } }
+        if mode == .global || mode == .commits {
+            if mode == .commits { add("all", "Scope", "square.stack.3d.up", store.reviewingLocal ? "All changes" : "All commits", store.reviewingLocal ? "Commits and uncommitted work" : "Whole pull request") { review.selectCommit(nil) } }
             for commit in review.commits.reversed() {
                 add("commit/" + commit.id, "Commits", "point.topleft.down.to.point.bottomright.curvepath", commit.messageHeadline, commit.oid) {
                     review.selectCommit(commit.oid)
@@ -133,6 +188,7 @@ struct SearchPalette: View {
         if query.isEmpty, let index = sections.firstIndex(where: { $0.name == "Pull requests" }) {
             sections[index].count = store.launcherResults("").count
         }
+        if query.isEmpty, let index = sections.firstIndex(where: { $0.name == "Projects" }) { sections[index].count = projects.count }
         // The active scope keeps its chip even when the query has no matches in it.
         if let scope, !sections.contains(where: { $0.name == scope }) { sections.append((scope, 0)) }
         return sections
@@ -180,14 +236,14 @@ struct SearchPalette: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(inputFocused ? Ink.blue : Ink.dim)
+                    .foregroundStyle(Ink.dim)
                 PaletteInput(text: $query, placeholder: title, fontSize: 15, move: { delta in
                     cursor = max(0, min(hits.count - 1, cursor + delta))
                 }, submit: { if hits.indices.contains(cursor) { choose(hits[cursor]) } },
-                             cancel: { store.palette = nil }, focus: { inputFocused = $0 })
+                             cancel: { store.palette = nil })
                 Keycap("esc")
             }.padding(.horizontal, 18).frame(height: 52)
-            SearchFocusRule(focused: inputFocused)
+            WorkspaceRule()
             if sections.count > 1 || scope != nil {
                 // Every search scope is visible above the fold; a chip narrows the list to it.
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -229,7 +285,7 @@ struct SearchPalette: View {
                                 }
                             }.font(.system(size: 13)).frame(maxWidth: .infinity).padding(.vertical, 40)
                         }
-                        if mode == .files && store.review.filesLoading || mode == .commits && store.review.commitsLoading {
+                        if mode == .files && store.review.filesLoading || mode == .commits && store.review.commitsLoading || (mode == .branches || mode == .heads) && store.local.branches.isEmpty {
                             ProgressView().controlSize(.small).padding()
                         }
                         if let error = mode == .commits ? store.review.commitsError : (mode == .files ? store.review.filesError : nil) {
@@ -238,24 +294,20 @@ struct SearchPalette: View {
                     }.padding(.horizontal, 8).padding(.vertical, 6)
                 }.onChange(of: cursor) { _, index in if hits.indices.contains(index) { proxy.scrollTo(hits[index].id) } }
                     .onChange(of: query) { _, _ in cursor = 0; if let first = hits.first { proxy.scrollTo(first.id, anchor: .top) } }
-            }.overlay(alignment: .bottom) { if hits.count > 9 { ScrollFade(color: Ink.rail) } }
+            }.overlay(alignment: .bottom) { if hits.count > 9 { ScrollFade(color: Ink.floating) } }
             WorkspaceRule()
             PaletteFooter {
                 HStack(spacing: 5) { Keycap("↑"); Keycap("↓"); Text("Navigate") }
-                HStack(spacing: 5) { Keycap("↵"); Text("Open") }
+                HStack(spacing: 5) { Keycap("↵"); Text(mode == .branches ? "Compare" : mode == .heads ? "Show" : "Open") }
                 if mode == .global, let label = store.systemSearchLabel { HStack(spacing: 5) { Keycap(label); Text("PR launcher") } }
             } trailing: {
-                Text(mode == .global ? "Workspace" : (mode == .commits ? "PR history" : "Changed files"))
+                Text(place)
             }
         }.frame(width: 660, height: 440)
-            .background(Ink.rail, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
+            .background(Ink.floating, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.08)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1
-                )
+                RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Ink.stroke)
             )
             // The sheet shows this rounded surface instead of its own square backing.
             .presentationBackground(.clear)
@@ -279,11 +331,10 @@ struct ScopeChip: View {
                 Text(title)
                 if let count { Text("\(count)").monospacedDigit().foregroundStyle(selected ? Ink.text.opacity(0.85) : Ink.faint) }
             }
-            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(selected || hovered ? Ink.text : Ink.dim)
             .padding(.horizontal, 10).frame(height: 24)
-            .background(selected ? Ink.blue.opacity(0.15) : Color.white.opacity(hovered ? 0.07 : 0.04), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Ink.blue.opacity(0.45) : Color.white.opacity(hovered ? 0.14 : 0.08)))
+            .background(Color.white.opacity(selected ? 0.12 : hovered ? 0.06 : 0), in: Capsule())
             .contentShape(Capsule())
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .accessibilityLabel(count.map { "\(title), \($0) results" } ?? "All results")
@@ -295,7 +346,7 @@ struct PaletteGroupHeader: View {
     let title: String
     var first = false
     var body: some View {
-        Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.9).foregroundStyle(Ink.faint)
+        Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.faint)
             .padding(.horizontal, 10).padding(.top, first ? 4 : 12).padding(.bottom, 5)
     }
 }
@@ -324,9 +375,8 @@ struct PaletteRow: View {
             Image(systemName: icon).font(.system(size: dense ? 11 : 12.5, weight: .medium))
                 .foregroundStyle(selected && iconTint == Ink.dim ? Ink.text : iconTint)
                 .frame(width: tile, height: tile)
-                .background(Color.white.opacity(selected ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
-                Text(Self.emphasized(title, terms: highlight)).lineLimit(1).font(.system(size: 13, weight: .medium))
+                Text(Self.emphasized(title, terms: highlight)).lineLimit(1).font(.system(size: 13))
                     .foregroundStyle(selected ? Ink.text : Ink.prose)
                 if let subtitle {
                     Text(subtitle).lineLimit(1).truncationMode(.middle).font(.system(size: 11.5)).foregroundStyle(Ink.dim)
@@ -344,39 +394,18 @@ struct PaletteRow: View {
                 }.accessibilityLabel("Shortcut " + shortcut)
             }
             if let badge {
-                Text(badge).font(.system(size: 11.5, weight: .medium, design: .monospaced)).foregroundStyle(Ink.dim)
+                Text(badge).font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(Ink.dim)
                     .fixedSize()
             }
             // A fixed slot, so highlighting a row never changes how much of its title fits.
             Keycap("↵").opacity(selected ? 1 : 0).accessibilityHidden(true)
         }.padding(.horizontal, 7).frame(height: subtitle == nil ? 34 : 46)
-            // A leading accent bar marks the row Return will open.
-            .overlay(alignment: .leading) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 1.5).fill(Ink.blue).frame(width: 2.5, height: subtitle == nil ? 16 : 22)
-                        .offset(x: 1)
-                }
-            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .background {
-                if selected { shape.fill(Color.white.opacity(0.07)).overlay(shape.strokeBorder(Color.white.opacity(0.08))) }
+                if selected { shape.fill(Ink.selection) }
             }
             .contentShape(shape)
-    }
-}
-
-/// The line under a search field turns into an accent while the field has keyboard focus,
-/// replacing the AppKit focus ring that does not fit the borderless field.
-struct SearchFocusRule: View {
-    let focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        ZStack {
-            WorkspaceRule()
-            Rectangle().fill(Ink.blue.opacity(0.75)).frame(height: 1.5).opacity(focused ? 1 : 0)
-        }.frame(height: 1.5).animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
-            .accessibilityHidden(true)
     }
 }
 
@@ -414,7 +443,6 @@ struct PaletteFooter<Leading: View, Trailing: View>: View {
             Spacer(minLength: 8)
             trailing()
         }.font(.system(size: 11.5)).foregroundStyle(Ink.dim).padding(.horizontal, 16).frame(height: 38)
-            .background(Color.white.opacity(0.025))
     }
 }
 
