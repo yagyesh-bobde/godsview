@@ -5,6 +5,8 @@ struct InboxView: View {
     @Binding var showAccounts: Bool
     let controls: WindowControls
 
+    private var inset: CGFloat { store.focusingFile ? 0 : 8 }
+
     var body: some View {
         HStack(spacing: 0) {
             if let item = store.selected {
@@ -20,6 +22,7 @@ struct InboxView: View {
                             Button("GitHub account settings") { showAccounts = true }
                         } else {
                             Button("Search workspace") { store.palette = .global }
+                            Button("Compare a local project") { store.chooseLocalProject() }
                         }
                         if store.pullRequestSidebarEnabled && !store.sidebarVisible {
                             Button("Show pull requests") { store.sidebarVisible = true }
@@ -35,9 +38,13 @@ struct InboxView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { store.windowWidth = $0 }
-        .overlay(alignment: .top) { WorkspaceRule() }
+        // One panel floats on the darker window, so the toolbar needs no line under it.
+        .clipShape(RoundedRectangle(cornerRadius: inset > 0 ? Radius.card : 0, style: .continuous))
+        .overlay { if inset > 0 { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Ink.stroke).allowsHitTesting(false) } }
+        .padding(.horizontal, inset).padding(.bottom, inset)
+        .background(Ink.ground)
         .onChange(of: store.displayedIDs, initial: true) { _, ids in
-            if !ids.contains(store.selection ?? "") { store.selection = ids.first }
+            if !ids.contains(store.selection ?? ""), !store.reviewingLocal { store.selection = ids.first }
         }
     }
 }

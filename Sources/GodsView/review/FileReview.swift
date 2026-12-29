@@ -41,7 +41,27 @@ final class ViewedFiles {
     @ObservationIgnored private var loadID = UUID()
     @ObservationIgnored private var edits: [String: Int] = [:]
 
+    /// The version (blob) of each local file. A tick only counts for the version it was made on,
+    /// so a file that changes again needs another look.
+    @ObservationIgnored private var versions: [String: String] = [:]
+    @ObservationIgnored private var localKey: String?
+
+    func show(_ changed: [ChangedFile], in local: LocalDiff) {
+        let key = "localViewed." + local.folder
+        let seen = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        localKey = key
+        versions = Dictionary(changed.map { ($0.filename, $0.sha) }, uniquingKeysWith: { $1 })
+        files = versions.reduce(into: [:]) { $0[$1.key] = seen[$1.key] == $1.value }
+        version += 1
+    }
+
+    private func saveLocal() {
+        guard let localKey else { return }
+        UserDefaults.standard.set(versions.filter { files[$0.key] == true }, forKey: localKey)
+    }
+
     func refresh(_ item: InboxItem, client: GitHubClient) async {
+        guard item.local == nil else { return }
         let request = UUID(), start = version, alreadyPending = pending
         loadID = request
         do {
@@ -61,6 +81,12 @@ final class ViewedFiles {
     func set(_ viewed: Bool, paths: [String], item: InboxItem, client: GitHubClient) -> [String] {
         let changed = paths.filter { files[$0] == !viewed && !pending.contains($0) }
         guard !changed.isEmpty else { return [] }
+        if item.local != nil {
+            for path in changed { files[path] = viewed }
+            version += 1
+            saveLocal()
+            return changed
+        }
         if pending.isEmpty { error = nil }
         pending.formUnion(changed)
         version += 1

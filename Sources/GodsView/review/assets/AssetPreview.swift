@@ -180,7 +180,7 @@ struct AssetPreview: View {
 
     private func pane(_ asset: DecodedAsset, title: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.dim)
             if kind.showsImage {
                 let box = compact ? 150.0 : 420.0
                 ZStack {

@@ -75,7 +75,7 @@ struct T3Pane: View {
 
     private var header: some View {
         HStack(spacing: 4) {
-            Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.purple)
+            Image(systemName: "sparkles").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.purple)
                 .padding(.trailing, 2)
             Dropdown(width: 320, options: {
                 [DropdownOption("New conversation", icon: "square.and.pencil", selected: selected == nil) { selected = nil }]
@@ -86,7 +86,7 @@ struct T3Pane: View {
                     }
             }) {
                 Text(threads.first { $0.id == selected }?.title ?? "New conversation")
-                    .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                    .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
             }
             .disabled(submitting)
             .accessibilityLabel("Conversation")
@@ -190,7 +190,7 @@ struct T3Pane: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Ask T3 about this PR").font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text)
+                Text("Ask T3 about this PR").font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
                 Text("T3 reads the diff and the code in \(URL(fileURLWithPath: project).lastPathComponent). Answers stay here; nothing is posted to GitHub.")
                     .font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
             }
@@ -210,7 +210,7 @@ struct T3Pane: View {
 
     private var setupNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("T3 isn’t set up yet").font(.system(size: 13, weight: .semibold))
+            Text("T3 isn’t set up yet").font(.system(size: 13, weight: .medium))
             Text(T3MCP.executable == nil ? "Install T3 Code’s t3 command, then turn T3 on in Settings."
                  : "Turn on T3 in Settings to ask questions here.")
                 .font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
@@ -222,7 +222,7 @@ struct T3Pane: View {
 
     private var folderNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Choose a folder for \(repository)").font(.system(size: 13, weight: .semibold))
+            Text("Choose a folder for \(repository)").font(.system(size: 13, weight: .medium))
             Text("T3 works in your local checkout of this repository.")
                 .font(.system(size: 12)).foregroundStyle(Ink.dim)
             Button("Choose folder…") { if let folder = T3Projects.choose(for: repository) { project = folder } }
@@ -264,7 +264,7 @@ struct T3Pane: View {
                 Spacer(minLength: 4)
                 Button { send() } label: {
                     Image(systemName: submitting ? "ellipsis" : "arrow.up")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 12, weight: .medium))
                         .frame(width: 26, height: 26)
                         .foregroundStyle(canSend ? Color.black : Ink.faint)
                         .background(canSend ? Ink.text : Color.white.opacity(0.08), in: Circle())

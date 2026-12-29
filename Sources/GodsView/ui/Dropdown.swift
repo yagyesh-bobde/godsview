@@ -43,14 +43,14 @@ struct Dropdown<Trigger: View>: View {
             .padding(.horizontal, bordered ? 8 : 4)
             .frame(minHeight: compact ? 24 : 28)
             .background(Color.white.opacity(open ? 0.085 : (hovered ? 0.065 : (bordered ? 0.035 : 0))),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+                        in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .background {
             let choices = open ? options() : []
-            DropdownAnchor(open: $open, width: width, height: CGFloat(min(10, choices.count)) * 28 + 8, edge: edge) {
+            DropdownAnchor(open: $open, width: width, height: CGFloat(min(10, choices.count)) * 30 + 8, edge: edge) {
                 DropdownList(options: choices) { option in
                     open = false
                     guard let option else { return }
@@ -166,13 +166,14 @@ private struct DropdownList: View {
                                 }
                                 Text(option.title).lineLimit(1)
                                 Spacer(minLength: 3)
+                                if option.selected { Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.dim) }
                                 if let detail = option.detail {
-                                    Text(detail).font(.custom("Menlo", size: 12)).foregroundStyle(Ink.dim)
+                                    Text(detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.dim)
                                 }
                             }.font(.system(size: 13))
-                                .padding(.horizontal, 9).frame(height: 28)
-                                .background(cursor == option.id ? Color(white: 34 / 255) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 5))
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(cursor == option.id ? Ink.selection : .clear,
+                                            in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).focusable(false)
                             .accessibilityAddTraits(option.selected ? .isSelected : [])
@@ -182,8 +183,8 @@ private struct DropdownList: View {
                 }.padding(4)
             }
             .foregroundStyle(Color(nsColor: CodeTheme.headerText))
-            .background(Color(white: 16 / 255), in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(white: 37 / 255)) }
+            .background(Ink.floating, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Ink.stroke) }
             .focusable().focused($focused).focusEffectDisabled()
             .onAppear {
                 focused = true

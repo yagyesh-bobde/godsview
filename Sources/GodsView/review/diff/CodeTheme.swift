@@ -1,7 +1,8 @@
 import AppKit
 
 /// Colors and metrics for reading code, shared by the virtualized diff and the file viewer.
-/// The dark palette and type metrics from T3 Code’s unified PR diff at 100% zoom.
+/// Codex's dark palette: changed rows are its green and red at 12% over the panel, and changed
+/// words at 30%.
 enum CodeTheme {
     static let defaultFontSize: CGFloat = 13
     static let minFontSize: CGFloat = 11
@@ -12,7 +13,7 @@ enum CodeTheme {
     }
 
     static func font(size: CGFloat = defaultFontSize) -> NSFont {
-        NSFont(name: "Menlo-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        .monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
     private static let advances: [CGFloat: CGFloat] = Dictionary(uniqueKeysWithValues:
@@ -35,45 +36,45 @@ enum CodeTheme {
                 blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
-    static let background = color(0x000000)
-    static let text = color(0xFAFAFA)
-    static let gutterText = color(0x9B9B9B)
-    static let additionNumber = color(0x07C480)
-    static let deletionNumber = color(0xFF2E3F)
-    static let additionFill = color(0x02100B)
-    static let deletionFill = color(0x170705)
-    static let additionGutter = color(0x04100B)
-    static let deletionGutter = color(0x170806)
-    static let deletionStripe = color(0x331512)
-    static let additionWord = color(0x083423)
-    static let deletionWord = color(0x461011)
+    static let background = color(0x181818)
+    static let text = color(0xEDEDED)
+    static let gutterText = color(0x8F8F8F)
+    static let additionNumber = color(0x40C977)
+    static let deletionNumber = color(0xFF6764)
+    static let additionFill = color(0x1D2D23)
+    static let deletionFill = color(0x331D1D)
+    static let additionGutter = color(0x1D2D23)
+    static let deletionGutter = color(0x331D1D)
+    static let deletionStripe = color(0x5C2523)
+    static let additionWord = color(0x244D35)
+    static let deletionWord = color(0x5C2523)
 
-    static let textSelection = color(0x325070)
-    static let lineSelection = color(0x070D15)
-    static let gutterSelection = color(0x080E15)
-    static let selectedNumber = color(0x73B6FF)
-    static let selectionEdge = color(0x009FFF)
-    static let commentSurface = color(0x10161D)
-    static let reviewAccent = color(0x2F66EF)
+    static let textSelection = color(0x1F4E7A)
+    static let lineSelection = color(0x1B252F)
+    static let gutterSelection = color(0x1B252F)
+    static let selectedNumber = color(0x99CEFF)
+    static let selectionEdge = color(0x339CFF)
+    static let commentSurface = color(0x212121)
+    static let reviewAccent = color(0x339CFF)
 
-    static let separatorFill = color(0x070707)
-    static let separatorText = color(0x7A7A7A)
-    static let headerRule = color(0x0C0C0C)
-    static let headerText = color(0xF5F5F5)
-    static let mutedText = color(0xA1A1A1)
-    static let additionStat = color(0x00D492)
-    static let deletionStat = color(0xFB414A)
-    static let treeModified = color(0x08C0EF)
+    static let separatorFill = color(0x1F1F1F)
+    static let separatorText = color(0x8F8F8F)
+    static let headerRule = color(0x2A2A2A)
+    static let headerText = color(0xEDEDED)
+    static let mutedText = color(0xAFAFAF)
+    static let additionStat = color(0x40C977)
+    static let deletionStat = color(0xFF6764)
+    static let treeModified = color(0x339CFF)
     static let treeAdded = additionNumber
     static let treeRemoved = deletionNumber
-    static let treeRenamed = color(0xFFCA00)
+    static let treeRenamed = color(0xFF8549)
 
     /// File names in the tree, file headers and toolbars.
-    static let fileLabelSize: CGFloat = 14
+    static let fileLabelSize: CGFloat = 13
     /// Buttons, counts and notes beside file names.
-    static let fileActionSize: CGFloat = 13
+    static let fileActionSize: CGFloat = 12
     static var separatorFont: NSFont { .systemFont(ofSize: 11) }
-    static let fileHeaderHeight: CGFloat = 38
+    static let fileHeaderHeight: CGFloat = 40
     static let fileGapHeight: CGFloat = 14
     /// Height of a separator row between hunks.
     static func separatorHeight(fontSize: CGFloat = defaultFontSize) -> CGFloat { lineHeight(for: fontSize) + 4 }

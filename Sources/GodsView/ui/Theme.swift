@@ -1,28 +1,34 @@
 import SwiftUI
 import GitHubCore
 
+/// The dark palette, measured from the Codex desktop app. See DESIGN.md. Text and lines are
+/// white at a set strength, so they hold up on every surface.
 enum Ink {
-    static let rail = Color(white: 0.014)
-    static let detail = Color.black
-    static let surface = Color(white: 0.054)
-    static let line = Color(white: 0.13)
-    static let text = Color(white: 0.94)
-    static let prose = Color(white: 0.84)
-    static let dim = Color(white: 0.66)
-    static let faint = Color(white: 0.55)
-    // Accents follow T3 Code's dark tokens: blue-400, red-400, emerald-400, amber-400.
-    static let blue = Color(red: 0.376, green: 0.647, blue: 0.980)
-    static let selection = Color(white: 0.12)
-    static let red = Color(red: 0.973, green: 0.443, blue: 0.443)
-    static let green = Color(red: 0.204, green: 0.827, blue: 0.600)
-    static let purple = Color(red: 0.74, green: 0.66, blue: 0.96)
-    static let amber = Color(red: 0.984, green: 0.749, blue: 0.141)
-    /// A step above the page for cards, headers and the active tab.
-    static let raised = Color(white: 0.068)
-    /// Input fields sit slightly lighter than the rail they are on.
-    static let field = Color(white: 0.068)
-    /// Hairline borders around rounded controls.
-    static let stroke = Color(white: 0.145)
+    /// The window itself, behind the panel.
+    static let ground = hex(0x0D0D0D)
+    /// The panel people read in: headers, diffs, summaries.
+    static let detail = hex(0x181818)
+    /// Side columns inside the panel, one step down.
+    static let rail = hex(0x131313)
+    /// Menus, palettes and anything else that floats.
+    static let floating = hex(0x212121)
+    static let surface = Color.white.opacity(0.04)
+    static let field = Color.white.opacity(0.05)
+    static let selection = Color.white.opacity(0.08)
+    static let line = Color.white.opacity(0.08)
+    static let stroke = Color.white.opacity(0.08)
+    static let text = hex(0xEDEDED)
+    static let prose = hex(0xDFDFDF)
+    static let dim = hex(0xAFAFAF)
+    static let faint = hex(0x8F8F8F)
+    /// The one accent: selection, links and focus. Main buttons are white instead.
+    static let blue = hex(0x339CFF)
+    static let red = hex(0xFF6764)
+    static let green = hex(0x40C977)
+    static let purple = hex(0xAD7BF9)
+    static let amber = hex(0xFF8549)
+
+    private static func hex(_ value: UInt32) -> Color { Color(nsColor: CodeTheme.color(value)) }
 }
 
 extension Queue {
@@ -41,7 +47,7 @@ struct SectionCaption: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.3).foregroundStyle(Ink.faint)
+        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.faint)
     }
 }
 
@@ -53,9 +59,9 @@ struct Avatar: View {
         return colors[login.utf8.reduce(0) { ($0 + Int($1)) % colors.count }]
     }
     var body: some View {
-        Text(String(login.prefix(1)).uppercased()).font(.system(size: size * 0.49, weight: .bold, design: .rounded))
+        Text(String(login.prefix(1)).uppercased()).font(.system(size: size * 0.49, weight: .medium, design: .default))
             .frame(width: size, height: size).foregroundStyle(tint)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.28))
+            .background(tint.opacity(0.14), in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -66,9 +72,9 @@ struct StatePill: View {
     var symbol: String? = nil
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .bold)) }
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .medium)) }
             Text(text)
-        }.font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+        }.font(.system(size: 11, weight: .medium)).foregroundStyle(color)
             .padding(.horizontal, 8).frame(height: 22)
             .background {
                 // One shape for fill and border, so the ends stay perfectly round.
@@ -76,7 +82,6 @@ struct StatePill: View {
                 // strokes in the 2× renders.
                 RoundedRectangle(cornerRadius: 9.5, style: .circular)
                     .fill(color.opacity(0.13))
-                    .strokeBorder(color.opacity(0.28), lineWidth: 1)
             }
     }
 }

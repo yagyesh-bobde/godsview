@@ -41,6 +41,7 @@ public struct ReviewCommit: Decodable, Identifiable, Sendable, Hashable {
 
 extension GitHubClient {
     public func files(on item: InboxItem, commit: String? = nil) async throws -> [ChangedFile] {
+        if let local = item.repositoryOnDisk { return try await local.files(on: item, commit: commit) }
         let repo = "repos/" + item.pr.repository.nameWithOwner
         let endpoint = commit.map { "\(repo)/commits/\($0)" } ?? "\(repo)/pulls/\(item.pr.number)/files"
         let data = try await read(["--paginate", "--slurp", endpoint + "?per_page=100"], as: item.account)
@@ -53,6 +54,7 @@ extension GitHubClient {
     }
 
     public func commits(on item: InboxItem) async throws -> [ReviewCommit] {
+        if let local = item.repositoryOnDisk { return try await local.commits(on: item) }
         struct Entry: Decodable { let commit: ReviewCommit }
         struct Connection: Decodable { let nodes: [Entry] }
         struct Pull: Decodable { let commits: Connection }
@@ -76,8 +78,7 @@ extension GitHubClient {
     }
 
     public func source(of file: ChangedFile, on item: InboxItem) async throws -> String {
-        let endpoint = "repos/\(item.pr.repository.nameWithOwner)/git/blobs/\(file.sha)"
-        let data = try await read(["-H", "Accept: application/vnd.github.raw+json", endpoint], as: item.account)
+        let data = try await blobData(of: file, on: item)
         guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
             throw CLIError("This blob contains binary or non-UTF-8 data.")
         }
@@ -136,9 +137,11 @@ extension GitHubClient {
 }
 
 extension GitHubClient {
-    /// The repository's files at `ref` as a gzipped tarball, read as the PR's account.
+    /// The repository's files at `ref` as a gzipped tarball, read as the PR's account. For
+    /// local work, `repository` is its folder.
     public func tarball(of repository: String, ref: String, as login: String) async throws -> Data {
-        try await read(["repos/\(repository)/tarball/\(ref)"], as: login)
+        if login == LocalDiff.account { return try await LocalRepository(folder: repository).archive(ref) }
+        return try await read(["repos/\(repository)/tarball/\(ref)"], as: login)
     }
 }
 

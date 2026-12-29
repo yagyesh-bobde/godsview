@@ -64,14 +64,14 @@ struct ReferencesPanel: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("References").font(.system(size: 13, weight: .semibold))
+                Text("References").font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 4)
                 Button { review.referencesVisible = false } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle()).help("Close references").accessibilityLabel("Close references")
             }
-            Text(search.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
+            Text(search.name).font(.system(size: 13, weight: .medium, design: .monospaced))
                 .foregroundStyle(Ink.text).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            Text("\(search.repository) at \(String(search.commit.prefix(7)))")
+            Text(search.folder == nil ? "\(search.title) at \(String(search.commit.prefix(7)))" : search.title)
                 .font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1).truncationMode(.middle)
         }.padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -79,13 +79,13 @@ struct ReferencesPanel: View {
     @ViewBuilder private var content: some View {
         switch search.phase {
         case .downloading:
-            status("Downloading \(search.repository)…",
-                   detail: "The first search in a pull request downloads the repository once. Later searches are instant.")
+            status(search.folder == nil ? "Downloading \(search.title)…" : "Reading \(search.title)…",
+                   detail: search.folder != nil ? nil : "The first search in a pull request downloads the repository once. Later searches are instant.")
         case .searching:
             status("Searching for \(search.name)…", detail: nil)
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
-                Text("Couldn’t search the repository").font(.system(size: 12.5, weight: .semibold))
+                Text("Couldn’t search the repository").font(.system(size: 12.5, weight: .medium))
                 Text(message).font(.system(size: 11.5)).foregroundStyle(Ink.dim).textSelection(.enabled)
                 Button("Try again") { search.retry() }
                     .buttonStyle(ActionButtonStyle(kind: .secondary, height: ControlSize.small))
@@ -122,7 +122,7 @@ struct ReferencesPanel: View {
     @ViewBuilder private func section(_ title: String, _ matches: [ReferenceMatch]) -> some View {
         if !matches.isEmpty {
             HStack(spacing: 6) {
-                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
+                Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.dim)
                 Text("\(matches.count)").font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Ink.faint)
             }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
             ForEach(groups(matches), id: \.path) { group in
@@ -151,7 +151,7 @@ struct ReferencesPanel: View {
                 .font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.head)
             Spacer(minLength: 4)
             if inPullRequest(path) {
-                Text("In this PR").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Ink.blue)
+                Text(search.folder == nil ? "In this PR" : "Changed").font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.blue)
                     .padding(.horizontal, 5).frame(height: 16)
                     .background(Ink.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
@@ -173,7 +173,7 @@ struct ReferencesPanel: View {
         }
         .buttonStyle(ReferenceRowStyle())
         .padding(.horizontal, 4)
-        .help(inPullRequest(match.path) ? "Show \(match.path) in the diff" : "Open \(match.path):\(match.line) on GitHub")
+        .help(inPullRequest(match.path) ? "Show \(match.path) in the diff" : "Open \(match.path):\(match.line)" + (search.folder == nil ? " on GitHub" : ""))
         .accessibilityLabel("\(match.path), line \(match.line): \(match.text)")
     }
 

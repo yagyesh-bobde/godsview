@@ -177,6 +177,8 @@ private actor ReviewValues<Value: Sendable> {
 final class ReviewCache: Sendable {
     private let disk: WorkspaceDisk?
     init(disk: WorkspaceDisk? = nil) { self.disk = disk }
+    /// Local work changes with every save and is quick to read again, so it stays in memory.
+    private func disk(for item: InboxItem) -> WorkspaceDisk? { item.local == nil ? disk : nil }
 
     @MainActor private let viewedByPR: NSCache<NSString, ViewedFiles> = {
         let cache = NSCache<NSString, ViewedFiles>()
@@ -197,19 +199,19 @@ final class ReviewCache: Sendable {
     private let blobs = ReviewValues<String>(bytes: 32 << 20, count: 100)
 
     func diff(_ item: InboxItem, commit: String?, client: GitHubClient) async throws -> ReviewSnapshot {
-        let key = item.id + "/" + (commit ?? item.pr.diffRevision)
+        let key = item.id + "/" + (commit ?? item.pr.diffRevision), disk = disk(for: item)
         return try await diffs.value(key, cost: { $0.cost }) {
-            if let saved = self.disk?.files(for: key) { return ReviewSnapshot(saved) }
+            if let saved = disk?.files(for: key) { return ReviewSnapshot(saved) }
             let files = try await client.files(on: item, commit: commit)
-            self.disk?.store(files, for: key)
+            disk?.store(files, for: key)
             return ReviewSnapshot(files)
         }
     }
 
     func remember(_ snapshot: ReviewSnapshot, item: InboxItem, commit: String?) async {
-        let key = item.id + "/" + (commit ?? item.pr.diffRevision)
+        let key = item.id + "/" + (commit ?? item.pr.diffRevision), disk = disk(for: item)
         await diffs.replace(snapshot, key: key, cost: snapshot.cost) {
-            self.disk?.store(snapshot.files, for: key)
+            disk?.store(snapshot.files, for: key)
         }
     }
 

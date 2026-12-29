@@ -21,12 +21,12 @@ struct WorkspaceToolbar: View {
             .background(WindowDragSurface())
         }
         .frame(height: height)
-        .background(Ink.detail)
+        .background(Ink.ground)
     }
 
     private func actions(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            if store.selected != nil && store.review.tab != .discussion {
+            if store.selected != nil && !store.reviewingLocal && store.review.tab != .discussion {
                 if !compact {
                     Button { store.review.sheet = .comment } label: { Label { Text("Comment") } icon: { DiffIcon.message.label() } }
                         .buttonStyle(ReviewButtonStyle(tone: .secondary)).fixedSize()
@@ -36,12 +36,12 @@ struct WorkspaceToolbar: View {
                     Dropdown(bordered: true, options: {
                         [DropdownOption("Comment", icon: "text.bubble", presents: true) { store.review.sheet = .comment }]
                             + aiActions
-                    }) { Text("Actions").font(.system(size: 12.5, weight: .semibold)) }.fixedSize()
+                    }) { Text("Actions").font(.system(size: 12.5, weight: .medium)) }.fixedSize()
                 }
                 WorkspaceRule(vertical: true).frame(height: 16).padding(.horizontal, 4)
             }
             toolIcon("magnifyingglass", "Search workspace (⌘K)") { store.palette = .global }
-            if let item = store.selected {
+            if let item = store.selected, item.local == nil {
                 toolIcon(store.saved.contains(item.id) ? "bookmark.fill" : "bookmark", "Toggle saved pull request") { store.toggleSaved(item) }
                 Link(destination: item.pr.url) { DiffIcon.externalLink.label() }
                     .buttonStyle(IconButtonStyle()).help("Open on GitHub").accessibilityLabel("Open on GitHub")
@@ -70,14 +70,16 @@ struct WorkspaceToolbar: View {
                     .disabled(store.selected == nil)
                     .help("Toggle changed files sidebar (⌘B)").accessibilityLabel("Toggle changed files sidebar")
                 HStack(spacing: 0) {
-                    Text("Gods").fontWeight(.semibold)
+                    Text("Gods").fontWeight(.medium)
                     Text("View").foregroundStyle(Ink.dim)
                 }.font(.system(size: 14)).tracking(-0.2).fixedSize().allowsHitTesting(false)
             }
             // Leave room for the standard close, minimize and zoom buttons.
             .padding(.leading, 84)
             if let item = store.selected {
-                contextMenu(item).padding(.leading, 12)
+                Group {
+                    if let local = item.local { projectMenu(local) } else { contextMenu(item) }
+                }.padding(.leading, 12)
             }
         }.foregroundStyle(Ink.text)
     }
@@ -99,12 +101,12 @@ struct WorkspaceToolbar: View {
             Button { openSettings() } label: {
                 HStack(spacing: 6) {
                     Label("Ask T3", systemImage: "sparkles")
-                    Text("Set up").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.amber)
+                    Text("Set up").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.amber)
                         .padding(.horizontal, 5).frame(height: 16)
                         .background(Ink.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
             }
-            .buttonStyle(ActionButtonStyle(kind: .secondary)).fixedSize()
+            .buttonStyle(ReviewButtonStyle(tone: .secondary)).fixedSize()
             .help(t3Status == .notInstalled ? "Install T3 Code’s t3 command, then turn it on in Settings"
                   : "Turn on T3 in Settings to ask questions and start reviews")
             .accessibilityLabel("Ask T3, set up in Settings")
@@ -122,15 +124,32 @@ struct WorkspaceToolbar: View {
         ]
     }
 
+    private func projectMenu(_ local: LocalDiff) -> some View {
+        Dropdown(width: 320, compact: true, options: {
+            LocalProjects.all().map { project in
+                DropdownOption(project.name, icon: "folder", id: project.id, selected: project.folder == local.folder) {
+                    Task { await store.openLocalProject(project.folder) }
+                }
+            } + [DropdownOption("Other folder…", icon: "folder.badge.plus", presents: true) { store.chooseLocalProject() }]
+        }) {
+            HStack(spacing: 7) {
+                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Ink.dim)
+                Text(local.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .help(local.folder)
+        .accessibilityLabel("Choose project, \(local.name)")
+    }
+
     private func contextMenu(_ item: InboxItem) -> some View {
         let repo = item.pr.repository.nameWithOwner
         let name = repo.split(separator: "/").last.map(String.init) ?? repo
         let initials = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2).compactMap(\.first)
         return HStack(spacing: 7) {
-            Text(String(initials).uppercased()).font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundStyle(Ink.green).padding(.horizontal, 4).frame(minWidth: 22, minHeight: 22)
-                .background(Ink.green.opacity(0.13), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).strokeBorder(Ink.green.opacity(0.22)))
+            Text(String(initials).uppercased()).font(.system(size: 9.5, weight: .medium, design: .default))
+                .foregroundStyle(Ink.dim).padding(.horizontal, 4).frame(minWidth: 22, minHeight: 22)
+                .background(Ink.selection, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .accessibilityHidden(true)
             Text(name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Ink.dim)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 160, alignment: .leading).fixedSize(horizontal: true, vertical: false).help(repo)

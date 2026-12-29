@@ -74,25 +74,25 @@ struct PRLauncherView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
                 Image(systemName: link == nil ? "magnifyingglass" : "link").font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(link != nil || inputFocused ? Ink.blue : Ink.dim).frame(width: 22)
+                    .foregroundStyle(link != nil ? Ink.blue : Ink.dim).frame(width: 22)
                 PaletteInput(text: $query, placeholder: "Search pull requests or paste a GitHub PR link…", fontSize: 18,
                              move: { cursor = max(0, min(hits.count - 1, cursor + $0)) },
                              submit: { choose(link, hits: hits) }, cancel: dismiss, focus: { inputFocused = $0 })
                 if pending != nil { ProgressView().controlSize(.small) }
                 else { Keycap("esc") }
             }.padding(.horizontal, 20).frame(height: 58)
-            SearchFocusRule(focused: inputFocused)
+            WorkspaceRule()
             if let error {
                 // Show errors directly under the search field so results never push them out of view.
                 let banner = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 HStack(alignment: .center, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.red)
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.red)
                     Text(error).font(.system(size: 12.5)).foregroundStyle(Ink.text)
                         .lineLimit(2).textSelection(.enabled)
                     Spacer(minLength: 4)
                     Button { self.error = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.dim)
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim)
                     }.buttonStyle(.plain).accessibilityLabel("Dismiss error")
                 }
                 .padding(.horizontal, 11).padding(.vertical, 8)
@@ -134,11 +134,11 @@ struct PRLauncherView: View {
                         if let first = hits.first { proxy.scrollTo(first.id, anchor: .top) }
                     }
             }.frame(height: listHeight)
-                .overlay(alignment: .bottom) { if hits.count > 6 { ScrollFade(color: Ink.surface) } }
+                .overlay(alignment: .bottom) { if hits.count > 6 { ScrollFade(color: Ink.floating) } }
             WorkspaceRule()
             PaletteFooter {
                 HStack(spacing: 0) {
-                    Text("Gods").fontWeight(.semibold).foregroundStyle(Ink.text)
+                    Text("Gods").fontWeight(.medium).foregroundStyle(Ink.text)
                     Text("View").foregroundStyle(Ink.dim)
                 }
             } trailing: {
@@ -146,14 +146,10 @@ struct PRLauncherView: View {
                 HStack(spacing: 5) { Keycap("↵"); Text(link == nil ? "Open PR" : "Open link") }
             }
         }.foregroundStyle(Ink.text).tint(Ink.blue).preferredColorScheme(.dark)
-            .background(Ink.surface.opacity(0.97), in: shape)
+            .background(Ink.floating, in: shape)
             .clipShape(shape)
             .overlay(
-                shape.strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.08)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1
-                )
+                shape.strokeBorder(Ink.stroke)
             )
             .frame(maxHeight: .infinity, alignment: .top)
             // The panel's shadow follows the visible surface as it grows or shrinks.

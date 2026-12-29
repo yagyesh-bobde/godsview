@@ -80,6 +80,8 @@ public struct InboxItem: Codable, Identifiable, Sendable {
     public let account: String
     public let pr: PullRequest
     public var queues: Set<Queue>
+    /// Set when this is work in a folder on this Mac, not a pull request.
+    public var local: LocalDiff? = nil
 }
 
 public struct DiscussionComment: Codable, Identifiable, Sendable {

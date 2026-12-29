@@ -7,9 +7,9 @@ enum Radius {
     /// Buttons, fields, tabs and list rows.
     static let control: CGFloat = 8
     /// Cards and grouped surfaces.
-    static let card: CGFloat = 10
+    static let card: CGFloat = 12
     /// Floating panels such as the palette and the launcher.
-    static let panel: CGFloat = 14
+    static let panel: CGFloat = 16
 }
 
 /// Standard control heights. 28 points is the comfortable macOS hit target for toolbar
@@ -45,7 +45,7 @@ private struct ActionButtonBody: View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         configuration.label
             .labelStyle(ActionLabelStyle())
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: 13, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, height >= ControlSize.large ? 11 : 10)
             .frame(height: height)
@@ -53,14 +53,6 @@ private struct ActionButtonBody: View {
             .background(fill, in: shape)
             .overlay {
                 shape.strokeBorder(stroke, lineWidth: 1)
-                if showsTopHighlight {
-                    // Subtle top specular edge matching T3 Code's inset control highlight.
-                    shape.strokeBorder(
-                        LinearGradient(colors: [Color.white.opacity(topHighlightOpacity), .clear],
-                                       startPoint: .top, endPoint: .center),
-                        lineWidth: 1
-                    )
-                }
             }
             .contentShape(shape)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -69,19 +61,6 @@ private struct ActionButtonBody: View {
     }
 
     private var lift: Double { configuration.isPressed ? 1.6 : (hovered ? 1.3 : 1) }
-
-    private var showsTopHighlight: Bool {
-        guard enabled else { return false }
-        return switch kind {
-        case .primary, .secondary: true
-        default: false
-        }
-    }
-
-    private var topHighlightOpacity: Double {
-        if case .primary = kind { return 0.28 }
-        return hovered ? 0.12 : 0.08
-    }
 
     // Disabled buttons of every kind share one quiet grey look. Fading a solid color
     // (such as the green Merge button) made a muddy button that still looked clickable.
@@ -114,12 +93,12 @@ private struct ActionButtonBody: View {
     private var stroke: Color {
         guard enabled else { return Color.white.opacity(0.08) }
         return switch kind {
-        case .primary(let tint): tint.opacity(0.55)
+        case .primary: Color.clear
         case .tinted(let tint): tint.opacity(hovered ? 0.5 : 0.32)
         case .accent(let tint): tint.opacity(hovered ? 0.75 : 0.55)
         case .quietDestructive(let tint): hovered || configuration.isPressed ? tint.opacity(0.42) : Color.white.opacity(0.14)
         case .outline(let tint): hovered ? tint.opacity(0.45) : Color.white.opacity(0.1)
-        case .secondary: Color.white.opacity(hovered ? 0.18 : 0.12)
+        case .secondary: Color.clear
         case .ghost: Color.clear
         }
     }
@@ -129,7 +108,7 @@ private struct ActionButtonBody: View {
 private struct ActionLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
-            configuration.icon.font(.system(size: 12, weight: .semibold)).imageScale(.medium)
+            configuration.icon.font(.system(size: 12, weight: .medium)).imageScale(.medium)
             configuration.title
         }
     }
@@ -183,7 +162,6 @@ struct FieldChrome<Content: View>: View {
         .padding(.horizontal, 10)
         .frame(height: height)
         .background(Ink.field, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.1)))
     }
 }
 
@@ -192,11 +170,11 @@ struct Keycap: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .medium, design: .rounded))
+        Text(text).font(.system(size: 10.5, weight: .medium, design: .default))
             .foregroundStyle(Ink.dim)
             .padding(.horizontal, 5).frame(minWidth: 19, minHeight: 18)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
+
     }
 }
 
@@ -219,7 +197,8 @@ struct MetaChip<Content: View>: View {
     }
 }
 
-/// Compact review controls matching the PR surface and its inline composer.
+/// Compact review controls. The main action is white with dark text, as in Codex, which keeps
+/// blue for selection and links.
 struct ReviewButtonStyle: ButtonStyle {
     enum Tone { case ghost, secondary, primary }
     var tone: Tone = .ghost
@@ -228,17 +207,17 @@ struct ReviewButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let fill: Color = switch tone {
-        case .ghost: .white.opacity(hovered ? 0.07 : 0)
-        case .secondary: .white.opacity(hovered ? 0.09 : 0.04)
-        case .primary: Color(nsColor: CodeTheme.reviewAccent)
+        case .ghost: .white.opacity(hovered ? 0.05 : 0)
+        case .secondary: .white.opacity(hovered ? 0.10 : 0.05)
+        case .primary: .white.opacity(hovered ? 1 : 0.93)
         }
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .foregroundStyle(tone == .primary ? .white : (hovered ? Ink.text : Ink.dim))
-            .background(fill, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .foregroundStyle(tone == .primary ? Color(white: 0.05) : (hovered ? Ink.text : Ink.dim))
+            .background(fill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
             .onHover { hovered = $0 }
     }

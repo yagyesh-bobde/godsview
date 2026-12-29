@@ -52,7 +52,7 @@ struct WindowReader: NSViewRepresentable {
             super.viewDidMoveToWindow()
             guard let window else { return }
             controls?.window = window
-            window.backgroundColor = NSColor(Ink.detail)
+            window.backgroundColor = NSColor(Ink.ground)
             window.titlebarAppearsTransparent = true
             // AppKit re-lays out its title bar on resize, on leaving full screen and when the
             // window gains or loses focus, so the buttons are placed again after each of those.

@@ -12,7 +12,7 @@ struct WorkspaceRule: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        Rectangle().fill(Color(white: 0.16))
+        Rectangle().fill(Ink.line)
             .frame(width: vertical ? 1 / scale : nil, height: vertical ? nil : 1 / scale)
             .allowsHitTesting(false).accessibilityHidden(true)
     }

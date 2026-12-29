@@ -45,7 +45,7 @@ struct WorkspaceNavigation: Codable {
         store.queue = queue
         store.query = query
         store.sidebarVisible = sidebar
-        guard let selection, store.displayedIDs.contains(selection) else {
+        guard let selection, store.displayedIDs.contains(selection) || selection == store.local.item?.id else {
             store.selection = store.visible.first?.id
             return
         }
